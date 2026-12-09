@@ -265,8 +265,9 @@ blockquote {
 }
 
 .about-tldr {
-  width: 30rem;
-  margin: 0 auto;
+  max-width: 52rem;
+  margin: 0 auto 2.4rem;
+  text-align: center;
 }
 
 /* ////////////////////////////////// */
