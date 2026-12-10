@@ -492,6 +492,132 @@ h4:hover > .heading-anchor,
 }
 
 /* ////////////////////////////////// */
+/* Table of contents (built by scripts/site.js) */
+/* ////////////////////////////////// */
+
+/* A small button in the corner; the contents open above it */
+.toc {
+  position: fixed;
+  right: 1.6rem;
+  bottom: calc(1.6rem + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.8rem;
+  text-align: left;
+}
+
+.toc-toggle {
+  font: 600 1.2rem "Source Sans Pro", "Source Sans 3", sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #000;
+  background: #fff;
+  border: 0.1rem solid #000;
+  border-radius: 0;
+  padding: 0.6rem 1rem;
+  cursor: pointer;
+  transition: color 0.3s ease, border-color 0.3s ease;
+}
+
+.toc-toggle:hover {
+  color: #d64541;
+  border-color: #d64541;
+}
+
+.toc-toggle:focus-visible {
+  outline: 0.2rem solid #d64541;
+  outline-offset: 0.2rem;
+}
+
+.toc-toggle[aria-expanded="true"]::after {
+  content: "\2002\00d7";
+}
+
+.toc-panel {
+  order: -1;
+  box-sizing: border-box;
+  width: min(34rem, calc(100vw - 3.2rem));
+  max-height: min(60vh, 52rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  border: 0.1rem solid #000;
+  border-top-width: 0.3rem;
+  padding: 1rem 1.6rem;
+}
+
+.toc-panel[hidden] {
+  display: none;
+}
+
+.toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+
+.toc-list li {
+  padding: 0.4rem 0;
+}
+
+.toc-l1 {
+  margin-left: 1.4rem;
+}
+
+.toc-l2 {
+  margin-left: 2.8rem;
+}
+
+.toc-list a {
+  color: #555;
+  border-bottom: 0;
+}
+
+.toc-list a:hover {
+  color: #d64541;
+  background-color: transparent;
+}
+
+.toc-list a[aria-current] {
+  color: #000;
+  font-weight: 600;
+}
+
+/* With room to spare, the contents move into the right-hand margin */
+@media (min-width: 1400px) {
+  .toc {
+    top: 2rem;
+    bottom: auto;
+    right: auto;
+    left: calc(50% + 45rem);
+    width: 23rem;
+    align-items: flex-start;
+  }
+  .toc-toggle {
+    border: 0;
+    padding: 0;
+    color: #555;
+    background: transparent;
+  }
+  .toc-panel {
+    order: 0;
+    width: 100%;
+    max-height: calc(100vh - 8rem);
+    border: 0;
+    border-top: 0.1rem solid #000;
+    padding: 0.8rem 0 0;
+    font-size: 1.4rem;
+  }
+  .toc-list {
+    font-size: 1.4rem;
+  }
+}
+
+/* ////////////////////////////////// */
 /* About and talks pages */
 /* ////////////////////////////////// */
 
@@ -644,6 +770,7 @@ h4:hover > .heading-anchor,
   .colophon-nav,
   .post-nav,
   .skip-link,
+  .toc,
   .heading-anchor {
     display: none;
   }
