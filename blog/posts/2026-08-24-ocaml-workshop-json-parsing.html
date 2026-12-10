@@ -1,24 +1,33 @@
-<!-- -*- tab-width: 4; -*- -->
-
 <!doctype html>
 <html lang="en">
 
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="x-ua-compatible" content="ie=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>JSON parsing in OxCaml: fast, but not too fast</title>
-  <link rel="stylesheet" href="../css/default.css" />
-  <link rel="stylesheet" href="../css/syntax.css" />
-  <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.5.0/css/font-awesome.min.css">
+  <title>JSON parsing in OxCaml: fast, but not too fast &middot; Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="JSON parsing in OxCaml: fast, but not too fast">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://pianykh.com/blog/posts/2026-08-24-ocaml-workshop-json-parsing.html">
+  <link rel="canonical" href="https://pianykh.com/blog/posts/2026-08-24-ocaml-workshop-json-parsing.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="../atom.xml">
   <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="../css/default.css">
+  <link rel="stylesheet" href="../css/syntax.css">
   
 </head>
 
 <body>
-  <header>
-    <div class="header-page">
-      <span class="header-page-link">
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <div class="wordmark">
+      <span class="wordmark-link">
         <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
   <a xlink:href="/">
     <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
@@ -33,20 +42,31 @@
   </g>
 </svg>
 
+        <a href="../"><span class="wordmark-text">ab notes</span></a>
       </span>
+    </div>
 
-      <h1>JSON parsing in OxCaml: fast, but not too fast</h1>
+    <nav class="site-nav" aria-label="Site">
+      <a href="../archive.html">Archive</a>
+      <a href="../talks.html">Talks</a>
+      <a href="../about.html">About</a>
+      <a href="../atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <article class="post">
+  <header class="post-head">
+    
+    <h1 class="headline">JSON parsing in OxCaml: fast, but not too fast</h1>
+    <div class="dateline">
+      <time datetime="2026-08-24">August 24, 2026</time>
+      <span class="sep">&middot;</span> 35 min read
     </div>
   </header>
 
-  <main role="main">
-    <article>
-    <section class="header">
-        Posted on August 24, 2026
-        
-    </section>
-    <section>
-        <div class="ocaml-report">
+  <section class="post-body">
+    <div class="ocaml-report">
 
 <p><em>OCaml Workshop 2026: <a href="../talks/ocaml-workshop-2026.pdf">paper (PDF)</a> · <a href="../talks/ocaml-workshop-2026.html">talk slides</a>. This post is the less filtered, longer-form version.</em></p>
 <p><strong>TL;DR:</strong> I built <a href="https://github.com/artempyanykh/simdjson-oxcaml">simdjson-oxcaml</a> using OxCaml’s performance features. It is 5× faster than existing OCaml JSON parsers. I can make it 10× faster when user-defined unboxed variants land.</p>
@@ -1059,36 +1079,36 @@ Per-fixture throughput from the August snapshot, rounded to the nearest 10 MB/s.
 <li id="fn10"><p>The affected declarations were in the installed <code>ocaml_intrinsics_kernel</code> package snapshot; later package updates restored the metadata.<a href="#fnref10" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
 </ol>
 </section>
-    </section>
+  </section>
+
+  <div class="endmark" aria-hidden="true">■</div>
 </article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="../talks/eurollvm26.html">EuroLLVM '26: Attack of the Clones: Speeding Up Coroutine Compilation</a>
+    
+  </div>
+  <div class="post-nav-newer">
+    
+  </div>
+</nav>
 
   </main>
 
-  <footer>
-    <nav class="footer-nav">
-
-      <a class="footer-nav-item" href="../">
-        <span class="fa fa-home fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://github.com/artempyanykh">
-        <span class="fa fa-github fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://ru.linkedin.com/in/artempyanykh/en">
-        <span class="fa fa-linkedin fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://twitter.com/artem_pyanykh">
-        <span class="fa fa-twitter fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="../about.html">
-        <span class="fa fa-question fa-lg"></span>
-      </a>
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="../atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
     </nav>
   </footer>
 
+  <script src="../scripts/site.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
 
 </body>

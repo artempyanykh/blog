@@ -1,24 +1,34 @@
-<!-- -*- tab-width: 4; -*- -->
-
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta http-equiv="x-ua-compatible" content="ie=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Lab notes</title>
-    <link rel="stylesheet" href="./css/default.css" />
-    <link rel="stylesheet" href="./css/syntax.css" />
-    <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.5.0/css/font-awesome.min.css">
-    <link rel="icon" type="image/png" href="./images/favicon.png">
-  </head>
-  <body>
-    <header>
-      <h1 style="display: none;">Lab notes</h1>
 
-      <div class="header-index">
-        <span class="header-index-link">
-          <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="Lab notes">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://pianykh.com/blog/index.html">
+  <link rel="canonical" href="https://pianykh.com/blog/index.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="./atom.xml">
+  <link rel="icon" type="image/png" href="./images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="./css/default.css">
+  <link rel="stylesheet" href="./css/syntax.css">
+  
+</head>
+
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <h1 class="wordmark">
+      <span class="wordmark-link">
+        <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
   <a xlink:href="/">
     <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
   </a>
@@ -32,20 +42,29 @@
   </g>
 </svg>
 
-          <a href="./">
-            <span class="header-index-text">ab notes</span>
-          </a>
-        </span>
-      </div>
-    </header>
+        <a href="./"><span class="wordmark-text">ab notes</span></a>
+      </span>
+    </h1>
 
-    <main role="main">
-      <ul class="post-list">
+    <nav class="site-nav" aria-label="Site">
+      <a href="./archive.html">Archive</a>
+      <a href="./talks.html">Talks</a>
+      <a href="./about.html">About</a>
+      <a href="./atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <section class="latest" aria-label="Latest posts">
+
+<article class="entry">
   
-  <li>
-    <a href="./posts/2026-08-24-ocaml-workshop-json-parsing.html"><h2>JSON parsing in OxCaml: fast, but not too fast</h2></a>
-    <span class="post-list-date">August 24, 2026</span>
-    <div class="post-list-teaser"><div class="ocaml-report">
+  <h2 class="entry-title"><a href="./posts/2026-08-24-ocaml-workshop-json-parsing.html">JSON parsing in OxCaml: fast, but not too fast</a></h2>
+  <div class="dateline">
+    <time datetime="2026-08-24">August 24, 2026</time>
+    <span class="sep">&middot;</span> 35 min read
+  </div>
+  <div class="entry-teaser"><div class="ocaml-report">
 
 <p><em>OCaml Workshop 2026: <a href="./talks/ocaml-workshop-2026.pdf">paper (PDF)</a> · <a href="./talks/ocaml-workshop-2026.html">talk slides</a>. This post is the less filtered, longer-form version.</em></p>
 <p><strong>TL;DR:</strong> I built <a href="https://github.com/artempyanykh/simdjson-oxcaml">simdjson-oxcaml</a> using OxCaml’s performance features. It is 5× faster than existing OCaml JSON parsers. I can make it 10× faster when user-defined unboxed variants land.</p>
@@ -54,22 +73,30 @@
 <p>💀 Templates feel awkward. Layout polymorphism when?</p>
 <p>And as for a GC’d language with a clean escape hatch when you need more performance… I’m not so sure now.</p>
 </div>
-    <p class="post-list-continue"><a href="./posts/2026-08-24-ocaml-workshop-json-parsing.html">&hellip;continue reading&hellip;</a></p>
-  </li>
+  <p class="entry-more"><a href="./posts/2026-08-24-ocaml-workshop-json-parsing.html">Continue reading&nbsp;&rarr;</a></p>
+</article>
+
+<article class="entry">
   
-  <li>
-    <a href="./talks/eurollvm26.html"><h2>EuroLLVM '26: Attack of the Clones: Speeding Up Coroutine Compilation</h2></a>
-    <span class="post-list-date">April  5, 2026</span>
-    <div class="post-list-teaser"><p>Here are the slides for my EuroLLVM ’26 talk. The abstract follows:</p>
+  <h2 class="entry-title"><a href="./talks/eurollvm26.html">EuroLLVM '26: Attack of the Clones: Speeding Up Coroutine Compilation</a></h2>
+  <div class="dateline">
+    <time datetime="2026-04-05">April  5, 2026</time>
+    
+  </div>
+  <div class="entry-teaser"><p>Here are the slides for my EuroLLVM ’26 talk. The abstract follows:</p>
 <p>Compiling coroutines with full debug information shouldn’t be dramatically slower than with line tables — but we found CoroSplitPass running over 100x slower, adding minutes to compilation time. The cause traced back to LLVM’s function cloning, where processing debug info metadata was O(Module) rather than O(Function). This talk covers the investigation, the upstream patches, and how the fix ended up benefiting all users of the function cloning API.</p>
 </div>
-    <p class="post-list-continue"><a href="./talks/eurollvm26.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2024-01-07-advantage-and-disadvantage.html"><h2>Advantage and disadvantage</h2></a>
-    <span class="post-list-date">January  7, 2024</span>
-    <div class="post-list-teaser"><p>Let’s talk Dungeons &amp; Dragons!
+  <p class="entry-more"><a href="./talks/eurollvm26.html">Continue reading&nbsp;&rarr;</a></p>
+</article>
+
+<article class="entry">
+  <div class="kicker"><a href="./topics/probability.html">probability</a></div>
+  <h2 class="entry-title"><a href="./posts/2024-01-07-advantage-and-disadvantage.html">Advantage and disadvantage</a></h2>
+  <div class="dateline">
+    <time datetime="2024-01-07">January  7, 2024</time>
+    <span class="sep">&middot;</span> 3 min read
+  </div>
+  <div class="entry-teaser"><p>Let’s talk Dungeons &amp; Dragons!
 I’ve been spending a bit of time with Baldur’s Gate 3, rolling dice, passing and failing checks.
 Usually, to do an <strong>ability check</strong> you roll a 20-sided die (<code>d20</code>), compare what you rolled with a <em>difficulty class</em> (DC) of the check, and if it’s greater than or equal to the DC — you succeed the check, otherwise you fail.</p>
 <p><img src="./images/posts/advantage/DieRoll.png" alt="Die roll" width="70%" /></p>
@@ -80,201 +107,155 @@ Yet, it couldn’t be further from the truth!</p>
 <!-- <video controls src="/images/posts/advantage/ProbAll.mp4" -->
 <!--                 poster="/images/posts/advantage/ProbAll.png"/> -->
 </div>
-    <p class="post-list-continue"><a href="./posts/2024-01-07-advantage-and-disadvantage.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2023-07-30-ocaml-numbers.html"><h2>Runtime representation of numbers in OCaml</h2></a>
-    <span class="post-list-date">July 30, 2023</span>
-    <div class="post-list-teaser"><p>How complicated can numbers really be? In OCaml, turns out, quite a bit: sometimes ‘1’ turns up as
-‘2’ in the assembly or a 64 bit number suddenly takes up 192 bits of space. But is it necessarily a
-<em>bad thing</em>?</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2023-07-30-ocaml-numbers.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2023-03-12-getting-global-talent-visa-uk.html"><h2>Getting a Global Talent visa in the UK</h2></a>
-    <span class="post-list-date">March 12, 2023</span>
-    <div class="post-list-teaser"><p>A few days ago I received a Global Talent UK visa as an Exception Talent in the field of Digital
-Technology. This would make a great <em>#humblebrag</em> post, but with everything happening now in Tech
-(and in the world, really), I want to help raise awareness about the Global Talent visa scheme and
-share some quick notes about my experience that some of you may find useful.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2023-03-12-getting-global-talent-visa-uk.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2022-09-12-writing-compiler-series.html"><h2>Writing a compiler in F# (video series)</h2></a>
-    <span class="post-list-date">September 12, 2022</span>
-    <div class="post-list-teaser"><p>In this 5 part series I build a compiler for a small <strong>f</strong>unctional l<strong>ang</strong>uage called Fang. The
-series is focused on implementing a compiler backend for a functional language which is a variation
-of the untyped λ-calculus. Each video demostrates a complete implementation of a particular part of
-the compiler: from the <em>abstract syntax tree</em> to different <em>evaluation</em> strategies, to the
-<em>bytecode</em> and the <em>virtual machine</em>.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2022-09-12-writing-compiler-series.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2021-04-12-du-it-in-rust.html"><h2>du it in Rust: async, tokio, streams, and surprises about perf</h2></a>
-    <span class="post-list-date">April 12, 2021</span>
-    <div class="post-list-teaser"><p>“Rewrite it in Rust!” really picked up some steam and for a good reason: you get safety,
-expressiveness… and often better performance too. One such project is <a href="https://github.com/uutils/coreutils">a rewrite</a>
-of GNU coreutils in Rust. <code>coreutils</code> has been developed and improved over many years, so it’d be
-interesting to see where the rewrite will land performance-wise.</p>
-<p>In the meantime, I decided to <strong>take the venerable <code>du</code> utility and re-implement it in
-Rust</strong>. Moreover, I wanted to take full advantage of Rust’s “fearless concurrency” and use <code>async</code>
-and <code>tokio</code> to extract more performance in a multi-core environment.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2021-04-12-du-it-in-rust.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2021-02-08-new-in-scala3.html"><h2>What's new in Scala 3</h2></a>
-    <span class="post-list-date">February  8, 2021</span>
-    <div class="post-list-teaser"><p>This is a two-part discussion with Anton Sviridov (at the time a Staff Engineer @ Disney Streaming) about various new features and quality of life improvements in Scala 3.</p>
-<p>In Part 1 we talk about various “standalone” features like enums, opaque types, significant indentation, etc. And to be honest this was already enough to get me excited about the language again.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2021-02-08-new-in-scala3.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2020-12-06-benchmarking-in-haskell.html"><h2>Benchmarking in Haskell (with a guest appearance from Rust)</h2></a>
-    <span class="post-list-date">December  6, 2020</span>
-    <div class="post-list-teaser"><p>Last time we implemented 2 different solutions for a coding interview problem: one that uses Data.Map and another one with MArray and ST. This time we’ll benchmark those solution (and the one guest solution) and see how they compare to each other and to yet another solution written in Rust.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2020-12-06-benchmarking-in-haskell.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2020-11-23-coding-interview-in-haskell.html"><h2>Coding interview in Haskell (FAANG-style). Yay or nay?</h2></a>
-    <span class="post-list-date">November 23, 2020</span>
-    <div class="post-list-teaser"><p>Can Haskell be a practical language choice for passing a FAANG-style coding interview?
-To find this out we’re going to solve a typical interview problem in Haskell in 2 different ways:</p>
-<ul>
-<li>simple with recursion and persistent maps, and</li>
-<li>more advanced with mutable arrays and ST monad.</li>
-</ul>
-<p>In both cases we’re going to look at how straightforward the translation from the original idea to the code is.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2020-11-23-coding-interview-in-haskell.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2020-10-26-syscalls-at-assembly-level.html"><h2>System calls at the assembly level</h2></a>
-    <span class="post-list-date">October 26, 2020</span>
-    <div class="post-list-teaser"><p>We’re going to take a quick look at the system calls (in a Linux-centric way) and answer the following questions:</p>
-<ul>
-<li>what syscalls are,</li>
-<li>motivation behind syscalls,</li>
-<li>slow and fast syscall mechanisms.</li>
-</ul>
-<p>We’ll be using assembly to see what’s happening at the lowest level and will browse Linux kernel source code to find answers to some important questions we’ll have along the way.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2020-10-26-syscalls-at-assembly-level.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2019-04-26-law-of-excluded-middle.html"><h2>(╯°□°）╯ ¬¬(A∨¬A)</h2></a>
-    <span class="post-list-date">April 26, 2019</span>
-    <div class="post-list-teaser"><p>… or “the missing Law of Excluded Middle”.</p>
-<p>First things first, Law of Excluded Middle or LEM is an axiom of logic
-that states that either some proposition <code>A</code> holds or its negation
-<code>¬A</code> holds, there is no third choice. LEM is one of the core tenets of
-formal reasoning in “classical” branches of mathematics, and for me as
-a classically trained mathematician this is indeed a very natural way
-of thinking.</p>
-<p>Recently, I got interested in the theory of programming languages. The
-discipline differs a great deal from functional analysis, probability
-theory or other familiar branches of mathematics, and learning
-required starting from the very basics, including proof theory and
-intuitionistic logic.</p>
-<p>Honestly, this all did feel pretty daunting and unproductive given how
-much effort was required even for simple proofs. So I figured that
-doing exercises <em>in code</em> instead of pencil &amp; paper should make it
-more fun.</p>
-<p>Ahead are some basic pieces of intuitionistic logic accompanied by
-snippets of <code>Coq</code> code.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2019-04-26-law-of-excluded-middle.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2019-01-16-assembling-fizz-buzz.html"><h2>Assembling FizzBuzz</h2></a>
-    <span class="post-list-date">January 16, 2019</span>
-    <div class="post-list-teaser"><p>The <a href="https://pianykh.com/blog/posts/2018-12-31-assembling-noop.html">previous post</a> covers preliminary topics that include tool-chain,
-compiling assembly programs and turning them into executables, a bit
-about anatomy of Mach-O object files, and finally SysV ABI and system
-calls.</p>
-<p>With that out of the way, we are ready to get serious and solve some
-real problems… like FizzBuzz. This time around we’ll be doing
-dynamic linking with C runtime, using library functions, accessing
-command line arguments, and, of course, fighting segfaults.</p>
-<p>This <strong>is not</strong> a post about how to solve a FizzBuzz. The problems is
-used merely as a means to illustrate low-level aspects of linking,
-executable loading, lazy symbol binding, etc.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2019-01-16-assembling-fizz-buzz.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2018-12-31-assembling-noop.html"><h2>Assembling a no-op</h2></a>
-    <span class="post-list-date">December 31, 2018</span>
-    <div class="post-list-teaser"><p>When I hear <code class="verbatim">hello-world</code> I imagine a trivial one-line program. However, things that are actually
-happening under the hood are far from being trivial: memory allocation, register and stack
-manipulation, and interop with an OS kernel among others. So I figured that going a couple layers
-down the stack to the bare assembly in order to build a minimal working program (and a couple more
-complex ones) might be a fun excercise.</p>
-<p>This is the first post about assembly on MacOS X, that covers “getting started”, calling conventions
-and system calls. I plan to write another post with more practical examples later on.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2018-12-31-assembling-noop.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-  <li>
-    <a href="./posts/2017-10-02-what-is-a-functor-anyway.html"><h2>What a Functor is anyway?</h2></a>
-    <span class="post-list-date">October  2, 2017</span>
-    <div class="post-list-teaser"><p><strong>A functor is a homomorphism of categories.</strong>
-Nice and short definition, but it made absolutely no sense to me.
-At the time I decided to step up my FP game, I was pretty well versed in Scalaz, confidently used Functor, Monad, Applicative and the like.
-So, I jumped into a textbook on Category Theory… and got totally stuck.
-Something just hadn’t clicked in my mind, I couldn’t map the math to Scalaz code, and instead of being enlightened I only got confused.
-Then other things came up, and Cats were put on a back-burner.
-The issue as I see it now was in the wrong mindset I developed while being exposed only to the code and internet articles.
-Recently, I made another attempt in learning Category Theory which is on-going now and to some extent more successful.</p>
-</div>
-    <p class="post-list-continue"><a href="./posts/2017-10-02-what-is-a-functor-anyway.html">&hellip;continue reading&hellip;</a></p>
-  </li>
-  
-</ul>
+  <p class="entry-more"><a href="./posts/2024-01-07-advantage-and-disadvantage.html">Continue reading&nbsp;&rarr;</a></p>
+</article>
 
 
-    </main>
+</section>
 
-    <footer>
-      <nav class="footer-nav">
-        <a class="footer-nav-item" href="./">
-          <span class="fa fa-home fa-lg"></span>
-        </a>
-
-        <a class="footer-nav-item" href="https://github.com/artempyanykh">
-          <span class="fa fa-github fa-lg"></span>
-        </a>
-
-        <a class="footer-nav-item" href="https://ru.linkedin.com/in/artempyanykh/en">
-          <span class="fa fa-linkedin fa-lg"></span>
-        </a>
-
-        <a class="footer-nav-item" href="https://twitter.com/artem_pyanykh">
-          <span class="fa fa-twitter fa-lg"></span>
-        </a>
-
-        <a class="footer-nav-item" href="./about.html">
-          <span class="fa fa-question fa-lg"></span>
-        </a>
-      </nav>
-    </footer>
+<section class="earlier">
+  <h2 class="section-label">Earlier</h2>
+  
+<section class="year">
+  <h2 class="year-label">2023</h2>
+  <ul class="contents">
     
-  </body>
+    <li>
+      <a class="contents-title" href="./posts/2023-07-30-ocaml-numbers.html">Runtime representation of numbers in OCaml</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2023-07-30">Jul 30</time>
+    </li>
+    
+    <li>
+      <a class="contents-title" href="./posts/2023-03-12-getting-global-talent-visa-uk.html">Getting a Global Talent visa in the UK</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2023-03-12">Mar 12</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2022</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2022-09-12-writing-compiler-series.html">Writing a compiler in F# (video series)</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2022-09-12">Sep 12</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2021</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2021-04-12-du-it-in-rust.html">du it in Rust: async, tokio, streams, and surprises about perf</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2021-04-12">Apr 12</time>
+    </li>
+    
+    <li>
+      <a class="contents-title" href="./posts/2021-02-08-new-in-scala3.html">What's new in Scala 3</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2021-02-08">Feb  8</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2020</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2020-12-06-benchmarking-in-haskell.html">Benchmarking in Haskell (with a guest appearance from Rust)</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2020-12-06">Dec  6</time>
+    </li>
+    
+    <li>
+      <a class="contents-title" href="./posts/2020-11-23-coding-interview-in-haskell.html">Coding interview in Haskell (FAANG-style). Yay or nay?</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2020-11-23">Nov 23</time>
+    </li>
+    
+    <li>
+      <a class="contents-title" href="./posts/2020-10-26-syscalls-at-assembly-level.html">System calls at the assembly level</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2020-10-26">Oct 26</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2019</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2019-04-26-law-of-excluded-middle.html">(╯°□°）╯ ¬¬(A∨¬A)</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2019-04-26">Apr 26</time>
+    </li>
+    
+    <li>
+      <a class="contents-title" href="./posts/2019-01-16-assembling-fizz-buzz.html">Assembling FizzBuzz</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2019-01-16">Jan 16</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2018</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2018-12-31-assembling-noop.html">Assembling a no-op</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2018-12-31">Dec 31</time>
+    </li>
+    
+  </ul>
+</section>
+
+<section class="year">
+  <h2 class="year-label">2017</h2>
+  <ul class="contents">
+    
+    <li>
+      <a class="contents-title" href="./posts/2017-10-02-what-is-a-functor-anyway.html">What a Functor is anyway?</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="2017-10-02">Oct  2</time>
+    </li>
+    
+  </ul>
+</section>
+
+
+  <p class="earlier-more"><a href="./archive.html">The full archive&nbsp;&rarr;</a></p>
+</section>
+
+  </main>
+
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="./atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
+    </nav>
+  </footer>
+
+  <script src="./scripts/site.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
+
+</body>
+
 </html>

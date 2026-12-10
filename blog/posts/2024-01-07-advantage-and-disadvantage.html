@@ -1,24 +1,33 @@
-<!-- -*- tab-width: 4; -*- -->
-
 <!doctype html>
 <html lang="en">
 
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="x-ua-compatible" content="ie=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Advantage and disadvantage</title>
-  <link rel="stylesheet" href="../css/default.css" />
-  <link rel="stylesheet" href="../css/syntax.css" />
-  <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/font-awesome/4.5.0/css/font-awesome.min.css">
+  <title>Advantage and disadvantage &middot; Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="Advantage and disadvantage">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://pianykh.com/blog/posts/2024-01-07-advantage-and-disadvantage.html">
+  <link rel="canonical" href="https://pianykh.com/blog/posts/2024-01-07-advantage-and-disadvantage.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="../atom.xml">
   <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="../css/default.css">
+  <link rel="stylesheet" href="../css/syntax.css">
   
 </head>
 
 <body>
-  <header>
-    <div class="header-page">
-      <span class="header-page-link">
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <div class="wordmark">
+      <span class="wordmark-link">
         <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
   <a xlink:href="/">
     <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
@@ -33,20 +42,31 @@
   </g>
 </svg>
 
+        <a href="../"><span class="wordmark-text">ab notes</span></a>
       </span>
+    </div>
 
-      <h1>Advantage and disadvantage</h1>
+    <nav class="site-nav" aria-label="Site">
+      <a href="../archive.html">Archive</a>
+      <a href="../talks.html">Talks</a>
+      <a href="../about.html">About</a>
+      <a href="../atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <article class="post">
+  <header class="post-head">
+    <div class="kicker"><a href="../topics/probability.html">probability</a></div>
+    <h1 class="headline">Advantage and disadvantage</h1>
+    <div class="dateline">
+      <time datetime="2024-01-07">January  7, 2024</time>
+      <span class="sep">&middot;</span> 3 min read
     </div>
   </header>
 
-  <main role="main">
-    <article>
-    <section class="header">
-        Posted on January  7, 2024
-        
-    </section>
-    <section>
-        <p>Let’s talk Dungeons &amp; Dragons!
+  <section class="post-body">
+    <p>Let’s talk Dungeons &amp; Dragons!
 I’ve been spending a bit of time with Baldur’s Gate 3, rolling dice, passing and failing checks.
 Usually, to do an <strong>ability check</strong> you roll a 20-sided die (<code>d20</code>), compare what you rolled with a <em>difficulty class</em> (DC) of the check, and if it’s greater than or equal to the DC — you succeed the check, otherwise you fail.</p>
 <p><img src="../images/posts/advantage/DieRoll.png" alt="Die roll" width="70%" /></p>
@@ -104,36 +124,39 @@ I’m not sure if it’s particularly useful outside of the world of Dungeons &a
 <li id="fn2"><p>The animated charts were produced with <a href="https://github.com/3b1b/manim">manim</a> library.<a href="#fnref2" class="footnote-back" role="doc-backlink">↩︎</a></p></li>
 </ol>
 </section>
-    </section>
+  </section>
+
+  <div class="endmark" aria-hidden="true">■</div>
 </article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="../posts/2023-07-30-ocaml-numbers.html">Runtime representation of numbers in OCaml</a>
+    
+  </div>
+  <div class="post-nav-newer">
+    
+    <span class="post-nav-label">Newer &rarr;</span>
+    <a href="../talks/eurollvm26.html">EuroLLVM '26: Attack of the Clones: Speeding Up Coroutine Compilation</a>
+    
+  </div>
+</nav>
 
   </main>
 
-  <footer>
-    <nav class="footer-nav">
-
-      <a class="footer-nav-item" href="../">
-        <span class="fa fa-home fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://github.com/artempyanykh">
-        <span class="fa fa-github fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://ru.linkedin.com/in/artempyanykh/en">
-        <span class="fa fa-linkedin fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="https://twitter.com/artem_pyanykh">
-        <span class="fa fa-twitter fa-lg"></span>
-      </a>
-
-      <a class="footer-nav-item" href="../about.html">
-        <span class="fa fa-question fa-lg"></span>
-      </a>
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="../atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
     </nav>
   </footer>
 
+  <script src="../scripts/site.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
 
 </body>

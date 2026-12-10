@@ -1,11 +1,31 @@
-<article>
-    <section class="header">
-        Posted on $date$
-        $if(author)$
-            by $author$
-        $endif$
-    </section>
-    <section>
-        $body$
-    </section>
+<article class="post">
+  <header class="post-head">
+    $if(topics)$<div class="kicker">$topics$</div>$endif$
+    <h1 class="headline">$title$</h1>
+    <div class="dateline">
+      <time datetime="$isodate$">$date$</time>
+      $if(readingtime)$<span class="sep">&middot;</span> $readingtime$ min read$endif$
+    </div>
+  </header>
+
+  <section class="post-body">
+    $body$
+  </section>
+
+  <div class="endmark" aria-hidden="true">&#9632;</div>
 </article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    $if(older_url)$
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="$older_url$">$older_title$</a>
+    $endif$
+  </div>
+  <div class="post-nav-newer">
+    $if(newer_url)$
+    <span class="post-nav-label">Newer &rarr;</span>
+    <a href="$newer_url$">$newer_title$</a>
+    $endif$
+  </div>
+</nav>

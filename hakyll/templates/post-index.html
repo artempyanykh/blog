@@ -1,0 +1,14 @@
+$for(years)$
+<section class="year">
+  <h2 class="year-label">$year$</h2>
+  <ul class="contents">
+    $for(posts)$
+    <li>
+      <a class="contents-title" href="$link$">$title$</a>
+      <span class="contents-leader" aria-hidden="true"></span>
+      <time class="contents-date" datetime="$isodate$">$shortdate$</time>
+    </li>
+    $endfor$
+  </ul>
+</section>
+$endfor$

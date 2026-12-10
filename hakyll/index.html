@@ -2,4 +2,12 @@
 title: Home
 ---
 
+<section class="latest" aria-label="Latest posts">
 $partial("templates/post-list.html")$
+</section>
+
+<section class="earlier">
+  <h2 class="section-label">Earlier</h2>
+  $partial("templates/post-index.html")$
+  <p class="earlier-more"><a href="/archive.html">The full archive&nbsp;&rarr;</a></p>
+</section>

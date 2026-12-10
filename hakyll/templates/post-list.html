@@ -1,10 +1,12 @@
-<ul class="post-list">
-  $for(posts)$
-  <li>
-    <a href="$if(redirect)$$redirect$$else$$url$$endif$"><h2>$title$</h2></a>
-    <span class="post-list-date">$date$</span>
-    <div class="post-list-teaser">$teaser$</div>
-    <p class="post-list-continue"><a href="$if(redirect)$$redirect$$else$$url$$endif$">&hellip;continue reading&hellip;</a></p>
-  </li>
-  $endfor$
-</ul>
+$for(posts)$
+<article class="entry">
+  $if(topics)$<div class="kicker">$topics$</div>$endif$
+  <h2 class="entry-title"><a href="$link$">$title$</a></h2>
+  <div class="dateline">
+    <time datetime="$isodate$">$date$</time>
+    $if(readingtime)$<span class="sep">&middot;</span> $readingtime$ min read$endif$
+  </div>
+  <div class="entry-teaser">$teaser$</div>
+  <p class="entry-more"><a href="$link$">Continue reading&nbsp;&rarr;</a></p>
+</article>
+$endfor$
