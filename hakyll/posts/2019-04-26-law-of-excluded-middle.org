@@ -28,7 +28,30 @@ Ahead are some basic pieces of intuitionistic logic accompanied by
 snippets of ~Coq~ code.
 
 #+BEGIN_EXPORT html
+<script src="/scripts/proof.js" defer></script>
 <!--more-->
+<style>
+.proof { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 2.4rem; }
+.proof h4 { margin: 0 0 0.6rem; font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.proof ol { list-style: none; margin: 0; padding: 0; }
+.proof-script li { padding: 0.25rem 0.8rem; border-left: 0.3rem solid transparent; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); cursor: pointer; }
+.proof-script li.is-fixed { cursor: default; color: var(--ink); }
+.proof-script li.is-done { color: var(--ink); }
+.proof-script li.is-current { border-left-color: var(--hl); background: var(--wash); color: var(--ink); font-weight: 600; }
+.proof-state { border: 0.1rem solid var(--ink); padding: 1rem 1.2rem; min-height: 16rem; box-sizing: border-box; }
+.proof-state li { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.15rem 0.4rem; margin: 0 -0.4rem; }
+.proof-state li.is-new { background: #dff1ec; }
+.proof-rule { border-top: 0.3rem double var(--ink); margin: 0.8rem 0; }
+.proof-goal { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.15rem 0.4rem; margin: 0 -0.4rem; }
+.proof-goal.is-new { background: #dff1ec; }
+.proof-goal.is-qed { color: var(--hl); }
+.proof-note { grid-column: 1 / -1; margin-top: 1.4rem !important; min-height: 6.4rem; font: 1.6rem/1.45 "Source Sans Pro", sans-serif; }
+.proof-fig .fig-controls { grid-column: 1 / -1; margin-top: 0.6rem; }
+@media (max-width: 700px) {
+  .proof { grid-template-columns: 1fr; gap: 1.4rem; }
+  .proof-state { min-height: 0; }
+}
+</style>
 #+END_EXPORT
 
 * Propositions and types
@@ -230,6 +253,13 @@ snippets of ~Coq~ code.
     Qed.
   #+END_SRC
 
+  #+BEGIN_EXPORT html
+  <figure class="fig fig-wide proof-fig" data-proof="or_impl" hidden>
+  <div class="fig-body"></div>
+  <figcaption>Step through the proof to see what each tactic does to the proof state.</figcaption>
+  </figure>
+  #+END_EXPORT
+
   The right side can be proved similarly:
   #+BEGIN_SRC coq -n
     Lemma or_impr: forall A B C: Prop,
@@ -362,6 +392,13 @@ snippets of ~Coq~ code.
       exact Pf_False.
     Qed.
   #+END_SRC
+
+  #+BEGIN_EXPORT html
+  <figure class="fig fig-wide proof-fig" data-proof="lem" hidden>
+  <div class="fig-body"></div>
+  <figcaption>The proof of ¬¬(A ∨ ¬A), one tactic at a time. Hypotheses are above the line and the goal is below it; what a step adds or changes is marked.</figcaption>
+  </figure>
+  #+END_EXPORT
 
 * Footnotes
 

@@ -18,7 +18,35 @@ This is the first post about assembly on MacOS X, that covers "getting started",
 and system calls. I plan to write another post with more practical examples later on.
 
 #+BEGIN_EXPORT html
+<script src="/scripts/noop.js" defer></script>
 <!--more-->
+<style>
+.noop-mem { width: 100%; border-collapse: collapse; margin: 0; }
+.noop-mem th { font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 0 1rem 0.6rem; border: 0; }
+.noop-mem td { padding: 0.6rem 1rem; border-top: 0.1rem solid var(--rule); vertical-align: middle; }
+.noop-mem tr[data-seg="link"] td { background: #fbf3f0; }
+.noop-mem td.seg { font: 1.4rem "Source Sans Pro", sans-serif; color: var(--muted); border-left: 0.1rem solid var(--rule); }
+.noop-mem td.ip { width: 5.2rem; padding-right: 0; font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.06em; color: var(--hl); white-space: nowrap; }
+.noop-mem tr.is-ip td:not(.seg) { font-weight: 600; }
+.noop-mem tr.is-ip td:not(.seg) { box-shadow: inset 0 0.2rem 0 var(--ink), inset 0 -0.2rem 0 var(--ink); }
+.noop-mem tr.is-done td:not(.seg) { color: var(--muted); }
+.noop-mem tr.is-fault td.ip { color: var(--warn); }
+.noop-status { margin: 1.2rem 0 !important; min-height: 4.4rem; }
+.noop-status b { color: var(--warn); }
+.abi { display: grid; gap: 0.5rem; }
+.abi-row { display: grid; grid-template-columns: 11rem repeat(6, 1fr) 1.6rem 1fr; gap: 0.5rem; align-items: center; text-align: center; }
+.abi-row > span { font-size: 1.3rem; color: var(--muted); }
+.abi-row .abi-label { text-align: left; font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }
+.abi-row b { padding: 0.7rem 0; border: 0.1rem solid var(--ink); font-weight: 600; background: #fff; }
+.abi-row b.is-diff { background: var(--hl); border-color: var(--hl); color: #fff; }
+.abi-notes { display: grid; gap: 0.3rem; margin-top: 1.4rem !important; font-size: 1.45rem; }
+@media (max-width: 600px) {
+  .noop-mem td.seg, .noop-mem th:last-child { display: none; }
+  .abi-row { grid-template-columns: repeat(6, 1fr) 0.6rem 1fr; }
+  .abi-row .abi-label { grid-column: 1 / -1; margin-top: 0.6rem; }
+  .abi-row:first-child .abi-label { display: none; }
+}
+</style>
 #+END_EXPORT
 
 * Preliminaries
@@ -113,6 +141,25 @@ and system calls. I plan to write another post with more practical examples late
   instruction ~add al, byte ptr [rax]~ tried to access zero byte in memory and failed with a bus
   error.
 
+  #+BEGIN_EXPORT html
+  <figure class="fig" id="noop-fig">
+  <div class="fig-body">
+  <table class="noop-mem fig-mono">
+  <thead><tr><th></th><th>Address</th><th>Bytes read as an instruction</th><th>What it really is</th></tr></thead>
+  <tbody>
+  <tr data-seg="text"><td class="ip"></td><td>0x1fff</td><td>nop</td><td rowspan="1" class="seg">__TEXT: our code</td></tr>
+  <tr data-seg="link"><td class="ip"></td><td>0x2000</td><td>add al, byte ptr [rax]</td><td rowspan="4" class="seg">__LINKEDIT: linker data, not code</td></tr>
+  <tr data-seg="link"><td class="ip"></td><td>0x2002</td><td>add byte ptr [rax], al</td></tr>
+  <tr data-seg="link"><td class="ip"></td><td>0x2004</td><td>add eax, dword ptr [rcx]</td></tr>
+  <tr data-seg="link"><td class="ip"></td><td>0x2006</td><td>adc byte ptr [rax], al</td></tr>
+  </tbody>
+  </table>
+  <p class="noop-status" aria-live="polite"></p>
+  </div>
+  <figcaption>Nothing stops the processor at the end of our code. After <code>nop</code> it carries on into the next segment and decodes whatever bytes it finds there.</figcaption>
+  </figure>
+  #+END_EXPORT
+
   The cause of the problem is clear. But where did those other instructions come from? Let's peek
   into the structure of our executable with ~otool~. Command ~otool -l~ prints the load commands,
   which is pretty much a /Table of Contents/ of our binary:
@@ -152,6 +199,20 @@ and system calls. I plan to write another post with more practical examples late
      you want to use these registers in your subroutine, you need to save them on the stack and
      restore their values before returning to the caller.
   5. The stack should be 16 bytes aligned before the call.
+
+  #+BEGIN_EXPORT html
+  <figure class="fig fig-wide" id="abi-fig">
+  <div class="fig-body">
+  <div class="abi">
+  <div class="abi-row"><span class="abi-label">Argument</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span class="abi-gap"></span><span>Result</span></div>
+  <div class="abi-row fig-mono"><span class="abi-label">Regular call</span><b>rdi</b><b>rsi</b><b>rdx</b><b>rcx</b><b>r8</b><b>r9</b><span class="abi-gap"></span><b>rax</b></div>
+  <div class="abi-row fig-mono"><span class="abi-label">System call</span><b>rdi</b><b>rsi</b><b>rdx</b><b class="is-diff">r10</b><b>r8</b><b>r9</b><span class="abi-gap"></span><b>rax</b></div>
+  </div>
+  <p class="abi-notes"><span><b class="fig-mono">rax</b> also carries the system call number on the way in.</span><span><b class="fig-mono">rcx</b> and <b class="fig-mono">r11</b> are clobbered by the kernel, which is why the fourth argument moves to <b class="fig-mono">r10</b>.</span></p>
+  </div>
+  <figcaption>Where integer arguments go. The two conventions differ only in the fourth register.</figcaption>
+  </figure>
+  #+END_EXPORT
 
   The last rule is not strictly necessary for all calls. You can write and call your own subroutine
   and most likely things will be fine without stack alignment. However, the situation is different

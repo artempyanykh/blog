@@ -3,6 +3,28 @@ title: Getting a Global Talent visa in the UK
 category: life
 ---
 
+<style>
+.visa-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 2.4rem; counter-reset: none; }
+.visa-steps li { position: relative; display: flex; flex-direction: column; gap: 0.3rem; padding: 1rem 1.1rem 1.2rem; border: 0.1rem solid var(--ink); background: #fff; }
+.visa-steps li:not(:last-child)::after { content: "→"; position: absolute; right: -2rem; top: 50%; transform: translateY(-50%); width: 1.6rem; text-align: center; font-size: 1.8rem; color: var(--muted); }
+.visa-steps small { font: 600 1.15rem "Source Sans Pro", sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }
+.visa-steps b { font: 700 1.8rem/1.2 "Droid Serif", Georgia, serif; }
+.visa-steps span { font-size: 1.35rem; line-height: 1.35; color: #444; }
+.visa-steps li.is-key { border-width: 0.3rem; border-style: double; }
+.visa-steps li.is-done { background: var(--hl); border-color: var(--hl); color: #fff; }
+.visa-steps li.is-done small, .visa-steps li.is-done span { color: #fff; }
+.visa-branch { margin-top: 1.4rem !important; padding-left: 1.2rem; border-left: 0.3rem solid var(--warn); font-size: 1.45rem; }
+.visa-table { width: 100%; border-collapse: collapse; margin: 0; font-size: 1.5rem; }
+.visa-table th, .visa-table td { padding: 0.8rem 1rem; text-align: left; vertical-align: top; border-bottom: 0.1rem solid var(--rule); }
+.visa-table thead th { font: 700 1.6rem "Droid Serif", Georgia, serif; border-bottom: 0.15rem solid var(--ink); }
+.visa-table tbody th { font-weight: 600; width: 28%; }
+.visa-table td:last-child { background: #f1f8f6; }
+@media (max-width: 760px) {
+  .visa-steps { grid-template-columns: 1fr; gap: 2.2rem; }
+  .visa-steps li:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -2.4rem; transform: translateX(-50%); }
+}
+</style>
+
 A few days ago I received a Global Talent UK visa as an Exception Talent in the field of Digital
 Technology. This would make a great _#humblebrag_ post, but with everything happening now in Tech
 (and in the world, really), I want to help raise awareness about the Global Talent visa scheme and
@@ -35,6 +57,21 @@ In essence, the **Tier 2 (General)** visa scheme entails the following:
 In contrast, the **Global Talent** visa scheme gives you more freedom and flexibility: you can work
 for any employer, be self-employed, or run your own business. There are still some restrictions but
 roughly you can do pretty much whatever your want.
+
+<figure class="fig fig-wide" id="visa-compare">
+<div class="fig-body">
+<table class="visa-table">
+<thead><tr><th></th><th>Tier 2 (General)</th><th>Global Talent</th></tr></thead>
+<tbody>
+<tr><th>Who you can work for</th><td>The employer that sponsors the visa</td><td>Any employer, yourself, or your own business</td></tr>
+<tr><th>If you lose your job</th><td>60 days to find a new one</td><td>The visa is not tied to a job</td></tr>
+<tr><th>Time until you can apply for ILR</th><td>5 years</td><td>3 years as a Talent, 5 as a Promise; time on Tier 2 counts</td></tr>
+<tr><th>Dependants' time until ILR</th><td>5 years</td><td>5 years</td></tr>
+</tbody>
+</table>
+</div>
+<figcaption>The two routes side by side.</figcaption>
+</figure>
 
 There are two categories of the Global Talent visa:
 
@@ -72,7 +109,19 @@ Tier 2:
 When it comes to the application process, TechNation has a very detailed and [comprehensive
 guide][technation-guide].
 
-<img src="/images/posts/global-talent-uk/process.svg" alt="Outline of the application process"/>
+<figure class="fig fig-wide" id="visa-flow">
+<div class="fig-body">
+<ol class="visa-steps">
+<li><small>Several months</small><b>Application</b><span>Personal statement, 3 letters of recommendation, up to 10 supporting documents. Submitted online.</span></li>
+<li><small>Several weeks</small><b>TechNation review</b><span>Formally up to 8 weeks. Decided on the documents alone.</span></li>
+<li class="is-key"><small>The part that matters</small><b>Endorsement</b><span>Once you have it, the visa itself is a technicality.</span></li>
+<li><small>Several days</small><b>Home Office</b><span>The only step that needs you to go somewhere in person.</span></li>
+<li class="is-done"><small>Done</small><b>Visa</b><span>Global Talent, leave to remain.</span></li>
+</ol>
+<p class="visa-branch"><b>If TechNation says no:</b> you can appeal, and then go back to the application.</p>
+</div>
+<figcaption>Outline of the application process, with how long each part took me.</figcaption>
+</figure>
 
 Things to note:
 

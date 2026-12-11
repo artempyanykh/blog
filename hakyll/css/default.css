@@ -692,6 +692,137 @@ h4:hover > .heading-anchor,
   height: 100%;
 }
 
+/* Wide display formulas scroll inside their own box on narrow screens */
+.MJXc-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+}
+
+/* ////////////////////////////////// */
+/* Figures drawn in the page (diagrams, steppers, small charts) */
+/* ////////////////////////////////// */
+
+.fig {
+  --ink: #1a1a1a;
+  --muted: #6b6b6b;
+  --rule: #d9d9d9;
+  --wash: #f3f1ec;
+  --hl: #0b8a73;
+  --warn: #cc4125;
+  margin: 3.2rem auto 3.6rem;
+  max-width: 60rem;
+  padding: 0;
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+  font-size: 1.5rem;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.fig.fig-wide {
+  max-width: none;
+}
+
+.fig-body {
+  position: relative;
+  border-top: 0.2rem solid var(--ink);
+  padding-top: 1.6rem;
+}
+
+.fig figcaption {
+  margin-top: 1.4rem;
+  padding-top: 0.9rem;
+  border-top: 0.1rem solid var(--rule);
+  text-align: center;
+  font: italic 1.4rem/1.45 "Droid Serif", Georgia, serif;
+  color: #444;
+}
+
+.fig svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.fig svg text {
+  font-family: "Droid Serif", Georgia, serif;
+  fill: var(--ink);
+}
+
+.fig small {
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+
+.fig p {
+  margin: 0;
+}
+
+.fig-btn {
+  font: inherit;
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0.6rem 1.4rem;
+  border: 0.1rem solid var(--ink);
+  border-radius: 0;
+  background: var(--ink);
+  color: #fff;
+  cursor: pointer;
+}
+
+.fig-btn:hover:not(:disabled) {
+  background: #fff;
+  color: var(--ink);
+}
+
+.fig-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.fig-btn.is-quiet {
+  background: #fff;
+  color: var(--ink);
+  border-color: #999;
+}
+
+.fig-btn:focus-visible {
+  outline: 0.2rem solid var(--hl);
+  outline-offset: 0.2rem;
+}
+
+.fig-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem 1.2rem;
+}
+
+.fig-controls .fig-status {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fig-mono {
+  font-family: "Source Code Pro", ui-monospace, Menlo, monospace;
+  font-size: 1.35rem;
+}
+
+@media print {
+  .fig-btn,
+  .fig-controls {
+    display: none;
+  }
+}
+
 /* ////////////////////////////////// */
 /* Colophon */
 /* ////////////////////////////////// */

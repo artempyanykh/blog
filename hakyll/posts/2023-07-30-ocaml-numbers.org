@@ -9,7 +9,54 @@ How complicated can numbers really be? In OCaml, turns out, quite a bit: sometim
 /bad thing/?
 
 #+BEGIN_EXPORT html
+<script src="/scripts/ocaml-numbers.js" defer></script>
 <!--more-->
+<style>
+.words { display: grid; gap: 1.6rem; }
+.words-row { display: grid; grid-template-columns: 16rem 1fr; gap: 0.4rem 1.6rem; align-items: center; }
+.words-label small, .words-cells small { display: block; }
+.words-cells { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.4rem; }
+.words-cells b { flex: 1 1 10rem; max-width: 15rem; padding: 0.7rem 0.9rem; border: 0.1rem solid var(--ink); background: #fff; font: 600 1.5rem "Source Code Pro", monospace; }
+.words-cells b small { font: 1.2rem/1.3 "Source Sans Pro", sans-serif; }
+.words-cells b.is-value { background: #dff1ec; border-color: var(--hl); }
+.words-cells b.is-ptr { border-style: dashed; }
+.words-cells i { align-self: center; font-style: normal; color: var(--muted); padding: 0 0.3rem; }
+.words-size { grid-column: 2; font-size: 1.3rem; color: var(--muted); }
+.tag-inputs { display: flex; flex-wrap: wrap; gap: 1rem 2.4rem; margin-bottom: 1.4rem; }
+.tag-inputs label { display: flex; align-items: center; gap: 0.8rem; }
+.tag-inputs input { font: 1.5rem "Source Code Pro", monospace; width: 13rem; padding: 0.5rem 0.7rem; border: 0.1rem solid var(--ink); border-radius: 0; }
+.tag-bits { display: flex; flex-wrap: wrap; gap: 0.4rem 0.7rem; max-width: 47rem; }
+.tag-bits span { display: flex; gap: 0.1rem; }
+.tag-bits i { width: 1.25rem; height: 2rem; display: grid; place-items: center; font: 1.2rem "Source Code Pro", monospace; font-style: normal; background: var(--wash); }
+.tag-bits i.is-one { background: #cfcabd; }
+.tag-bits i.is-tag { background: var(--hl); color: #fff; font-weight: 700; }
+.tag-key { margin: 0.6rem 0 1.4rem !important; font-size: 1.3rem; color: var(--muted); }
+.tag-key b { color: var(--hl); }
+.tag-eqs { display: grid; gap: 0.5rem; }
+.tag-eqs div { display: grid; grid-template-columns: 17rem 1fr; gap: 1rem; align-items: baseline; }
+.tag-eqs code { font-size: 1.35rem; overflow-wrap: anywhere; }
+.tag-eqs small { font-size: 1.3rem; }
+.tlegend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 2rem; margin-bottom: 1.2rem; font-size: 1.4rem; }
+.tlegend span { display: flex; align-items: center; gap: 0.6rem; }
+.tlegend i { width: 1.2rem; height: 1.2rem; }
+.tlegend small { margin-left: auto; }
+.k-ocaml, .tbar.k-ocaml i { background: #0b8a73; }
+.k-c, .tbar.k-c i { background: #8a8a8a; }
+.tchart { display: grid; gap: 1.1rem; }
+.trow { display: grid; grid-template-columns: 17rem 1fr; gap: 1.2rem; align-items: center; }
+.tname { line-height: 1.2; text-align: right; }
+.tname small { display: block; }
+.tbars { display: grid; gap: 0.2rem; }
+.tbar { display: flex; align-items: center; gap: 0.7rem; }
+.tbar i { display: block; height: 1.1rem; border-radius: 0 0.4rem 0.4rem 0; }
+.tbar em { font-style: normal; font-size: 1.3rem; font-variant-numeric: tabular-nums; color: var(--ink); }
+@media (max-width: 600px) {
+  .words-row, .trow, .tag-eqs div { grid-template-columns: 1fr; }
+  .words-size { grid-column: 1; }
+  .tname { text-align: left; }
+  .tlegend small { margin-left: 0; }
+}
+</style>
 #+END_EXPORT
 
 In this video I do a deeper dive into how numbers are implemented in OCaml looking both at the
@@ -72,6 +119,19 @@ to get back to it and re-work as a proper post at some point.
 #+RESULTS:
 : (true, 3, 255)
 
+#+BEGIN_EXPORT html
+<figure class="fig fig-wide" id="ocaml-layout">
+<div class="fig-body">
+<div class="words">
+<div class="words-row"><span class="words-label"><code>42 : int</code><small>immediate, no block</small></span><div class="words-cells"><b class="is-value">85<small>the value itself: 2 × 42 + 1</small></b></div><span class="words-size">1 word, 64 bits</span></div>
+<div class="words-row"><span class="words-label"><code>42L : Int64.t</code><small>custom block, tag 255</small></span><div class="words-cells"><b class="is-ptr">pointer<small>the value is an address</small></b><i>→</i><b>header<small>size, colour, tag</small></b><b>ops<small>pointer to custom operations</small></b><b class="is-value">42<small>the 64-bit payload</small></b></div><span class="words-size">3 words on the heap, 192 bits</span></div>
+<div class="words-row"><span class="words-label"><code>0. : float</code><small>block, tag 253</small></span><div class="words-cells"><b class="is-ptr">pointer<small>the value is an address</small></b><i>→</i><b>header<small>size, colour, tag</small></b><b class="is-value">0.0<small>IEEE 754 double</small></b></div><span class="words-size">2 words on the heap, 128 bits</span></div>
+</div>
+</div>
+<figcaption>What <code>Obj</code> reports above, drawn out. An <code>int</code> fits in the value word itself. An <code>Int64.t</code> or a <code>float</code> is a pointer to a block on the heap, counted here in reachable words.</figcaption>
+</figure>
+#+END_EXPORT
+
 *** Peaking into assembly
 
 #+begin_src ocaml :noeval :tangle plus_one.ml
@@ -121,6 +181,13 @@ camlPlus_one__entry:
 camlPlus__entry:
 .L101:
 #+end_example
+
+#+BEGIN_EXPORT html
+<figure class="fig fig-wide" id="ocaml-tagged" hidden>
+<div class="fig-body"></div>
+<figcaption>An OCaml <code>int</code> n is stored as the machine word 2n + 1: 63 bits of value and a tag bit that is always 1. That is why adding 1 compiles to <code>addq $2</code>, and why adding two integers needs the extra <code>-1</code> in <code>leaq -1(%rax,%rbx)</code>.</figcaption>
+</figure>
+#+END_EXPORT
 
 *** Performance of addition
 
@@ -464,3 +531,23 @@ camlPlus__entry:
 : C:
 : 0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 896maxresident)k
 : 0inputs+0outputs (0major+60minor)pagefaults 0swaps
+
+** Timings side by side
+
+#+BEGIN_EXPORT html
+<figure class="fig fig-wide" id="ocaml-timings">
+<div class="fig-body">
+<div class="tlegend"><span><i class="k-ocaml"></i>OCaml</span><span><i class="k-c"></i>C</span><small>nanoseconds per iteration, lower is better</small></div>
+<div class="tchart">
+<div class="trow"><span class="tname">int addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:4.9%"></i><em>0.24</em></span><span class="tbar k-c"><i style="width:0.4%"></i><em>≈0</em></span></span></div>
+<div class="trow"><span class="tname">int multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:19.7%"></i><em>0.96</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
+<div class="trow"><span class="tname">float addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:15.0%"></i><em>0.73</em></span><span class="tbar k-c"><i style="width:14.8%"></i><em>0.72</em></span></span></div>
+<div class="trow"><span class="tname">float multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:14.8%"></i><em>0.72</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
+<div class="trow"><span class="tname">float addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:100.0%"></i><em>4.87</em></span><span class="tbar k-c"><i style="width:25.1%"></i><em>1.22</em></span></span></div>
+<div class="trow"><span class="tname">float multiplication<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:98.6%"></i><em>4.8</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
+<div class="trow"><span class="tname">Int64 addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:76.0%"></i><em>3.7</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
+</div>
+</div>
+<figcaption>All the timings above, as user time divided by the number of iterations. In the plain loops OCaml is close to C, except for integer addition, where the C compiler removes the loop altogether. Once the value has to cross a function call, a boxed <code>float</code> or <code>Int64.t</code> costs about four times as much as in C.</figcaption>
+</figure>
+#+END_EXPORT

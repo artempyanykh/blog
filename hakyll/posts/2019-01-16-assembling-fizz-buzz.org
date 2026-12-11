@@ -19,7 +19,39 @@ used merely as a means to illustrate low-level aspects of linking,
 executable loading, lazy symbol binding, etc.
 
 #+BEGIN_EXPORT html
+<script src="/scripts/lazy-binding.js" defer></script>
 <!--more-->
+<style>
+.lazy { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 1.2rem 2.4rem; align-items: start; }
+.lazy h4 { margin: 0 0 0.6rem; font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.lazy-nodes { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.lazy-nodes li { display: grid; grid-template-columns: 6.4rem 1fr; gap: 0 1rem; align-items: baseline; padding: 0.7rem 1rem; border: 0.1rem solid var(--rule); border-left: 0.4rem solid var(--rule); color: var(--muted); transition: background 0.2s, border-color 0.2s, color 0.2s; }
+.lazy-nodes li small { grid-column: 2; }
+.lazy-nodes li b { font-weight: 600; }
+.lazy-nodes li.is-seen { color: var(--ink); border-color: #999; }
+.lazy-nodes li.is-on { color: var(--ink); background: var(--wash); border-color: var(--ink); border-left-color: var(--hl); }
+.lazy-nodes li.is-check.is-on { border-left-color: var(--warn); }
+.lazy-mem { width: 100%; border-collapse: collapse; margin: 0; }
+.lazy-mem th { text-align: left; font: 600 1.2rem "Source Sans Pro", sans-serif; letter-spacing: 0.06em; color: var(--muted); padding: 0 0.8rem 0.4rem; border: 0; }
+.lazy-mem td { padding: 0.7rem 0.8rem; border-top: 0.1rem solid var(--rule); vertical-align: top; }
+.lazy-mem td small { display: block; font-family: "Source Sans Pro", sans-serif; }
+.lazy-mem tr.is-read td { background: var(--wash); }
+.lazy-mem tr.is-write td { background: #dff1ec; }
+.lazy-out { margin-top: 1.2rem !important; padding: 0.6rem 0.9rem; background: #f8f8f8; min-height: 4.6rem; white-space: pre-wrap; }
+.lazy-note { grid-column: 1 / -1; min-height: 6.6rem; font-size: 1.6rem; line-height: 1.45; }
+.lazy .fig-controls { grid-column: 1 / -1; }
+.ftimes { display: grid; gap: 0.9rem; }
+.frow { display: grid; grid-template-columns: 15rem 1fr; gap: 1.2rem; align-items: center; }
+.fname { text-align: right; line-height: 1.2; }
+.fname small { display: block; }
+.fbar { display: flex; align-items: center; gap: 0.7rem; }
+.fbar i { display: block; height: 1.4rem; background: var(--ink); border-radius: 0 0.4rem 0.4rem 0; }
+.fbar em { font-style: normal; font-size: 1.35rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 700px) {
+  .lazy { grid-template-columns: 1fr; }
+  .frow { grid-template-columns: 9rem 1fr; }
+}
+</style>
 #+END_EXPORT
 
 *Table of contents*:
@@ -615,6 +647,13 @@ executable loading, lazy symbol binding, etc.
          0x7fff6b697905 <+25>: movaps xmmword ptr [rbp - 0x90], xmm1
    #+END_EXAMPLE
 
+   #+BEGIN_EXPORT html
+   <figure class="fig fig-wide" id="lazy-fig" hidden>
+   <div class="fig-body"></div>
+   <figcaption>Lazy binding, one jump at a time. The first call to <code>printf</code> goes through the dynamic linker, which checks the stack alignment and then patches the pointer at <code>0x2010</code>. Every later call skips it.</figcaption>
+   </figure>
+   #+END_EXPORT
+
 ** How to parse command line args
    :PROPERTIES:
    :CUSTOM_ID: howto-parse
@@ -1186,6 +1225,21 @@ executable loading, lazy symbol binding, etc.
    #+RESULTS:
    : 0m0.002s 0m0.004s
    : 0m14.858s 0m0.039s
+
+#+BEGIN_EXPORT html
+<figure class="fig" id="fizz-times">
+<div class="fig-body">
+<div class="ftimes">
+<div class="frow"><span class="fname">Assembly <small>by hand</small></span><span class="fbar"><i style="width:13.4%"></i><em>1.99 s</em></span></div>
+<div class="frow"><span class="fname">C <small>no optimisation</small></span><span class="fbar"><i style="width:14.0%"></i><em>2.08 s</em></span></div>
+<div class="frow"><span class="fname">C <small>-O3</small></span><span class="fbar"><i style="width:10.9%"></i><em>1.62 s</em></span></div>
+<div class="frow"><span class="fname">Haskell <small>-O2</small></span><span class="fbar"><i style="width:36.9%"></i><em>5.49 s</em></span></div>
+<div class="frow"><span class="fname">Python</span><span class="fbar"><i style="width:100.0%"></i><em>14.86 s</em></span></div>
+</div>
+</div>
+<figcaption>FizzBuzz up to ten million, user time. Just for lulz, as the disclaimer says.</figcaption>
+</figure>
+#+END_EXPORT
 
 * Footnotes
   :PROPERTIES:

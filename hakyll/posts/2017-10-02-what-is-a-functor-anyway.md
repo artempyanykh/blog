@@ -4,6 +4,46 @@ category: category-theory
 mathjax: on
 ---
 
+<style>
+.flower { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; gap: 1rem 4rem; }
+.flower svg { margin: 0; }
+.fig .petal path, .fig .arr path { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.fig .petal polygon, .fig .arr polygon { fill: currentColor; stroke: none; }
+.fig .petal, .fig .arr { color: var(--ink); transition: color 0.2s, opacity 0.2s; }
+.fig .petal { cursor: pointer; }
+.fig .petal text { font-size: 19px; font-style: italic; text-anchor: middle; fill: currentColor; }
+.fig .petal.is-arg { color: var(--warn); }
+.fig .petal.is-result path { stroke-width: 3.2; }
+.fig .petal.is-result { color: var(--hl); }
+.fig .petal.is-result text { font-weight: 700; }
+.fig .obj { fill: var(--wash); stroke: var(--ink); stroke-width: 1.6; }
+.fig .obj-label { font-size: 19px; font-style: italic; text-anchor: middle; }
+.flower-side { display: grid; gap: 1.2rem; justify-items: center; }
+.flower-table { border-collapse: collapse; font: 1.6rem "Droid Serif", Georgia, serif; font-variant-numeric: tabular-nums; width: auto; margin: 0; }
+.flower-table th, .flower-table td { width: 3.6rem; height: 3.6rem; padding: 0; text-align: center; border: 0.1rem solid var(--rule); }
+.flower-table th { font-style: italic; font-weight: 400; color: var(--muted); border: 0; }
+.flower-table td { cursor: pointer; }
+.flower-table td:hover { background: var(--wash); }
+.flower-table td.is-on { background: var(--hl); color: #fff; font-weight: 700; }
+.flower-readout { text-align: center; min-height: 4.4rem; }
+.flower-readout b { font: italic 700 2rem "Droid Serif", Georgia, serif; }
+.flower-readout b i, .flower-table th.op { font: 400 2.2rem "Source Sans Pro", sans-serif; }
+#functor-fig text { font-size: 17px; font-style: italic; text-anchor: middle; }
+#functor-fig .cat { font-size: 20px; font-style: normal; fill: var(--muted); }
+#functor-fig .arr text { font-size: 15px; fill: currentColor; }
+#functor-fig .arr.map path { stroke-dasharray: 5 4; }
+#functor-fig .arr.map { color: var(--muted); }
+#functor-fig .node, #functor-fig .arr { cursor: default; }
+#functor-fig .is-dim { opacity: 0.25; }
+#functor-fig .arr.is-on { color: var(--hl); }
+#functor-fig .arr.is-on path { stroke-width: 2.8; }
+#functor-fig .node.is-on text { fill: var(--hl); font-weight: 700; }
+@media (max-width: 600px) {
+  .flower { grid-template-columns: 1fr; justify-items: center; }
+  .flower svg { width: 24rem; height: 24rem; }
+}
+</style>
+
 **A functor is a homomorphism of categories.**
 Nice and short definition, but it made absolutely no sense to me.
 At the time I decided to step up my FP game, I was pretty well versed in Scalaz, confidently used Functor, Monad, Applicative and the like.
@@ -12,6 +52,8 @@ Something just hadn't clicked in my mind, I couldn't map the math to Scalaz code
 Then other things came up, and Cats were put on a back-burner.
 The issue as I see it now was in the wrong mindset I developed while being exposed only to the code and internet articles.
 Recently, I made another attempt in learning Category Theory which is on-going now and to some extent more successful.
+
+<script src="/scripts/functor.js" defer></script>
 
 <!--more-->
 
@@ -63,7 +105,19 @@ It helps to consider another example of a category.
 I like to call it $\mathscr{F}lower$.
 It consists of one artificial object $O$, and four arrows denoted as $0, 1, 2, 3$, with the composition being addition modulo 4.
 
-<img src="/images/posts/what-is-a-functor/graphs.svg" width="200" alt="Flower category">
+<figure class="fig" id="flower-fig">
+<div class="fig-body">
+<div class="flower">
+<svg viewBox="0 0 300 300" width="300" height="300" role="img" aria-label="The Flower category: one object O with four arrows 0, 1, 2 and 3, each looping from O back to O.">
+<g class="petal" data-k="0"><path d="M139.5,131.8 C70.6,40.8 229.4,40.8 160.5,131.8"/><polygon points="160.5,131.8 162.7,122.2 169.2,127.1"/><text x="150.0" y="38.0">0</text></g>
+<g class="petal" data-k="1"><path d="M168.2,139.5 C259.2,70.6 259.2,229.4 168.2,160.5"/><polygon points="168.2,160.5 177.8,162.7 172.9,169.2"/><text x="268.0" y="156.0">1</text></g>
+<g class="petal" data-k="2"><path d="M160.5,168.2 C229.4,259.2 70.6,259.2 139.5,168.2"/><polygon points="139.5,168.2 137.3,177.8 130.8,172.9"/><text x="150.0" y="274.0">2</text></g>
+<g class="petal" data-k="3"><path d="M131.8,160.5 C40.8,229.4 40.8,70.6 131.8,139.5"/><polygon points="131.8,139.5 122.2,137.3 127.1,130.8"/><text x="32.0" y="156.0">3</text></g>
+<circle class="obj" cx="150" cy="150" r="19"/><text class="obj-label" x="150" y="156">O</text></svg>
+</div>
+</div>
+<figcaption>The Flower category: one object and four arrows. Pick two arrows to compose them.</figcaption>
+</figure>
 
 A simple exercise for a reader would be to prove that:
 
@@ -89,12 +143,34 @@ We also need laws that capture the essence of being a _structure preserving_ map
    $$
 2. Functor should preserve composition:
    $$
-   \forall f, g \in C_1, \cod f = \dom g: F_1 (g \circ_\mathscr{C} f) = F_1(f) \circ_\mathscr{D} F_1(g).
+   \forall f, g \in C_1, \cod f = \dom g: F_1 (g \circ_\mathscr{C} f) = F_1(g) \circ_\mathscr{D} F_1(f).
    $$
 3. Functor should preserve identity arrow:
    $$
    \forall A \in C_0: F_1(\id_A) = \id_{F_0(A)}.
    $$
+
+<figure class="fig fig-wide" id="functor-fig">
+<div class="fig-body">
+<svg viewBox="0 0 680 262" width="680" height="262" role="img" aria-label="A functor F maps the objects A, B and C of one category to F0(A), F0(B) and F0(C) in another, and the arrows f, g and their composition to F1(f), F1(g) and F1 of the composition, keeping the triangle's shape.">
+<text class="cat" x="150" y="20">𝒞</text><text class="cat" x="520" y="20">𝒟</text>
+<g class="node" data-k="A"><text x="60.0" y="211.0">A</text></g>
+<g class="node" data-k="B"><text x="150.0" y="61.0">B</text></g>
+<g class="node" data-k="C"><text x="240.0" y="211.0">C</text></g>
+<g class="arr" data-k="f"><path d="M73.4,182.7 L134.6,80.7"/><polygon points="136.6,77.3 135.5,87.1 128.5,82.9"/><text x="88.0" y="122.0">f</text></g>
+<g class="arr" data-k="g"><path d="M163.4,77.3 L224.6,179.3"/><polygon points="226.6,182.7 218.5,177.1 225.5,172.9"/><text x="212.0" y="122.0">g</text></g>
+<g class="arr" data-k="gf"><path d="M86.0,205.0 L210.0,205.0"/><polygon points="214.0,205.0 205.0,209.1 205.0,200.9"/><text x="150.0" y="232.0">g <tspan style="font: 400 19px sans-serif">∘</tspan> f</text></g>
+<g class="node" data-k="A"><text x="430.0" y="211.0">F₀(A)</text></g>
+<g class="node" data-k="B"><text x="520.0" y="61.0">F₀(B)</text></g>
+<g class="node" data-k="C"><text x="610.0" y="211.0">F₀(C)</text></g>
+<g class="arr" data-k="f"><path d="M445.4,179.3 L502.5,84.2"/><polygon points="504.6,80.7 503.4,90.5 496.5,86.4"/><text x="448.0" y="122.0">F₁(f)</text></g>
+<g class="arr" data-k="g"><path d="M535.4,80.7 L592.5,175.8"/><polygon points="594.6,179.3 586.5,173.6 593.4,169.5"/><text x="592.0" y="122.0">F₁(g)</text></g>
+<g class="arr" data-k="gf"><path d="M474.0,205.0 L562.0,205.0"/><polygon points="566.0,205.0 557.0,209.1 557.0,200.9"/><text x="520.0" y="232.0">F₁(g <tspan style="font: 400 19px sans-serif">∘</tspan> f) = F₁(g) <tspan style="font: 400 19px sans-serif">∘</tspan> F₁(f)</text></g>
+<g class="arr map" data-k="F"><path d="M272.0,130.0 L384.0,130.0"/><polygon points="388.0,130.0 379.0,134.1 379.0,126.0"/><text x="330.0" y="118.0">F</text></g>
+</svg>
+</div>
+<figcaption>A functor maps objects to objects and arrows to arrows, and the picture keeps its shape: a composite arrow on the left lands on the composite of the images on the right. Point at an object or an arrow to see where it goes.</figcaption>
+</figure>
 
 This may seem abstract, but not crazy complicated, and it actually starts making sense if you give it enough thinking.
 
