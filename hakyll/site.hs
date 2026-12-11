@@ -16,7 +16,7 @@ siteRoot = "https://pianykh.com/blog"
 
 -- How many posts get a full teaser on the front page.
 latestCount :: Int
-latestCount = 3
+latestCount = 5
 
 main :: IO ()
 main =

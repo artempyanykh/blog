@@ -92,6 +92,20 @@
 </article>
 
 <article class="entry">
+  <div class="kicker"><a href="./topics/compilers.html">compilers</a> <span class="sep">&middot;</span> <a href="./topics/performance.html">performance</a></div>
+  <h2 class="entry-title"><a href="./posts/2025-04-15-eurollvm-asan-quadratic.html">EuroLLVM '25: Accidentally quadratic in compiler-rt/asan</a></h2>
+  <div class="dateline">
+    <time datetime="2025-04-15">April 15, 2025</time>
+    <span class="sep">&middot;</span> 9 min read
+  </div>
+  <div class="entry-teaser"><div class="asan-post">
+<p><em>EuroLLVM 2025 lightning talk: <a href="https://www.youtube.com/watch?v=S9943zeZN5c">video</a>, <a href="https://llvm.org/devmtg/2025-04/slides/lightning_talk/pianykh_quadratic.pdf">slides</a>, <a href="https://github.com/artempyanykh/eurollvm25">demo repository</a>. This post is the longer-form version of the talk.</em></p>
+<p><strong>TL;DR:</strong> A binary built with AddressSanitizer took seconds to print its first line, and without ASan it started instantly. All of that time went into one runtime function, <code>__asan_register_globals</code>. For every global that some other module had already defined, the ODR checker walked a linked list of <em>all</em> registered globals. In a small reproduction the fix, a map from ODR indicator to globals, took start-up from 5.7 seconds to 97 milliseconds.</p>
+</div>
+  <p class="entry-more"><a href="./posts/2025-04-15-eurollvm-asan-quadratic.html">Continue reading&nbsp;&rarr;</a></p>
+</article>
+
+<article class="entry">
   <div class="kicker"><a href="./topics/probability.html">probability</a></div>
   <h2 class="entry-title"><a href="./posts/2024-01-07-advantage-and-disadvantage.html">Advantage and disadvantage</a></h2>
   <div class="dateline">
@@ -225,6 +239,20 @@ Yet, it couldn’t be further from the truth!</p>
   <p class="entry-more"><a href="./posts/2024-01-07-advantage-and-disadvantage.html">Continue reading&nbsp;&rarr;</a></p>
 </article>
 
+<article class="entry">
+  <div class="kicker"><a href="./topics/ocaml-runtime.html">ocaml runtime</a></div>
+  <h2 class="entry-title"><a href="./posts/2023-07-30-ocaml-numbers.html">Runtime representation of numbers in OCaml</a></h2>
+  <div class="dateline">
+    <time datetime="2023-07-30">July 30, 2023</time>
+    <span class="sep">&middot;</span> 6 min read
+  </div>
+  <div class="entry-teaser"><p>How complicated can numbers really be? In OCaml, turns out, quite a bit: sometimes ‘1’ turns up as
+‘2’ in the assembly or a 64 bit number suddenly takes up 192 bits of space. But is it necessarily a
+<em>bad thing</em>?</p>
+</div>
+  <p class="entry-more"><a href="./posts/2023-07-30-ocaml-numbers.html">Continue reading&nbsp;&rarr;</a></p>
+</article>
+
 
 </section>
 
@@ -234,12 +262,6 @@ Yet, it couldn’t be further from the truth!</p>
 <section class="year">
   <h2 class="year-label">2023</h2>
   <ul class="contents">
-    
-    <li>
-      <a class="contents-title" href="./posts/2023-07-30-ocaml-numbers.html">Runtime representation of numbers in OCaml</a>
-      <span class="contents-leader" aria-hidden="true"></span>
-      <time class="contents-date" datetime="2023-07-30">Jul 30</time>
-    </li>
     
     <li>
       <a class="contents-title" href="./posts/2023-03-12-getting-global-talent-visa-uk.html">Getting a Global Talent visa in the UK</a>
