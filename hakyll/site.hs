@@ -154,12 +154,29 @@ postLink ident = do
 
 -- | Estimated reading time in minutes, at ~220 words per minute. Absent for
 -- very short posts (typically a video or a link to slides), where a reading
--- time would mislead.
+-- time would mislead. Embedded stylesheets and scripts are not prose and are
+-- left out of the count.
 readingTimeField :: String -> Context String
 readingTimeField key = field key $ \item ->
-  let wordCount = length . words . stripTags $ itemBody item
+  let prose = dropElement "style" . dropElement "script" $ itemBody item
+      wordCount = length . words $ stripTags prose
       minutes = (wordCount + 219) `div` 220
    in if minutes < 2 then noResult "too short" else return (show minutes)
+
+-- | Remove every @<name ...>...</name>@ element, contents included.
+dropElement :: String -> String -> String
+dropElement name = go
+  where
+    open = '<' : name
+    close = "</" ++ name ++ ">"
+    go [] = []
+    go s@(c : cs)
+      | open `isPrefixOf` s = go (skip s)
+      | otherwise = c : go cs
+    skip [] = []
+    skip s@(_ : cs)
+      | close `isPrefixOf` s = drop (length close) s
+      | otherwise = skip cs
 
 --------------------------------------------------------------------------------
 -- Topics (the @category@ metadata field, comma separated)
