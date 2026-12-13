@@ -61,7 +61,7 @@
     <h1 class="headline">Coding interview in Haskell (FAANG-style). Yay or nay?</h1>
     <div class="dateline">
       <time datetime="2020-11-23">November 23, 2020</time>
-      
+      <span class="sep">&middot;</span> 10 min read
     </div>
   </header>
 
@@ -73,7 +73,335 @@ To find this out we’re going to solve a typical interview problem in Haskell i
 <li>more advanced with mutable arrays and ST monad.</li>
 </ul>
 <p>In both cases we’re going to look at how straightforward the translation from the original idea to the code is.</p>
+<script src="../scripts/min-swaps.js" defer></script>
 <!--more-->
+<p><em>This post is the written version of <a href="#the-video">the video</a> at the end.</em></p>
+<h1 id="why-the-language-matters">Why the language matters</h1>
+<p>I have run quite a few coding interviews, and what I saw is that the choice of language can make
+it or break it. I mean the FAANG style of interview here. Problems in these interviews are very
+different from each other, but they tend to have one thing in common: an efficient solution
+requires <em>mutating</em> some data. With data structures it is pointer fiddling. With dynamic
+programming it is a memoisation table that gets filled in as you go.</p>
+<p>Some languages are on the safe side of this. Java, Python, and even OCaml impose no restrictions
+on what you can mutate. Haskell is on the other side of the spectrum: functions should be pure,
+which means no mutation and no side effects.</p>
+<p>But what if you are a Haskell enthusiast who also likes to live dangerously?</p>
+<h1 id="the-problem">The problem</h1>
+<p>The problem is <a href="https://www.hackerrank.com/challenges/minimum-swaps-2/problem">Minimum Swaps 2</a>
+from HackerRank. We are given an array of consecutive integers from 1 to <em>n</em>, without duplicates,
+in some random order. We can swap any two elements. We need to find the minimum number of swaps
+required to sort the array in ascending order.</p>
+<p>For example, <code>4 3 1 2</code> needs three swaps, and <code>7 1 3 2 4 5 6</code> needs five.</p>
+<p>This is a pretty typical interview problem. It has a nice recursive structure, and it needs one
+optimisation to be solved efficiently.</p>
+<h1 id="the-idea">The idea</h1>
+<p>Start with the recursive structure. Assume that everything before index <em>i</em> is already sorted,
+so those elements are in their final positions and we never have to look at them again. Now look
+at index <em>i</em>:</p>
+<ul>
+<li>If it already holds the value <em>i</em>, the element is in the right place. Move on to the rest of the
+array.</li>
+<li>If it holds some other value <em>j</em>, find where <em>i</em> currently is, swap the two, add one to the
+number of swaps, and move on to the rest of the array.</li>
+</ul>
+<p>The one operation that is not obvious is “find where <em>i</em> currently is”. We want it to be quick.
+Since the elements are exactly the integers from 1 to <em>n</em>, a second array can track positions:
+<code>positions[v]</code> is the index at which value <code>v</code> currently sits. We fill it in with one pass over
+the input, and we update it every time we swap.</p>
+<figure class="fig" id="swaps-fig" data-input="7 1 3 2 4 5 6">
+<div class="fig-body">
+<table class="swaps-static fig-mono">
+<thead>
+<tr>
+<th>
+Index
+</th>
+<th>
+Array after this step
+</th>
+<th>
+What happens
+</th>
+<th>
+Swaps
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>
+</td>
+<td>
+7 1 3 2 4 5 6
+</td>
+<td>
+the input
+</td>
+<td>
+0
+</td>
+</tr>
+<tr>
+<td>
+1
+</td>
+<td>
+<b>1</b> 7 3 2 4 5 6
+</td>
+<td>
+7 is not 1; 1 is at index 2; swap
+</td>
+<td>
+1
+</td>
+</tr>
+<tr>
+<td>
+2
+</td>
+<td>
+1 <b>2</b> 3 7 4 5 6
+</td>
+<td>
+7 is not 2; 2 is at index 4; swap
+</td>
+<td>
+2
+</td>
+</tr>
+<tr>
+<td>
+3
+</td>
+<td>
+1 2 <b>3</b> 7 4 5 6
+</td>
+<td>
+3 is in place
+</td>
+<td>
+2
+</td>
+</tr>
+<tr>
+<td>
+4
+</td>
+<td>
+1 2 3 <b>4</b> 7 5 6
+</td>
+<td>
+7 is not 4; 4 is at index 5; swap
+</td>
+<td>
+3
+</td>
+</tr>
+<tr>
+<td>
+5
+</td>
+<td>
+1 2 3 4 <b>5</b> 7 6
+</td>
+<td>
+7 is not 5; 5 is at index 6; swap
+</td>
+<td>
+4
+</td>
+</tr>
+<tr>
+<td>
+6
+</td>
+<td>
+1 2 3 4 5 <b>6</b> 7
+</td>
+<td>
+7 is not 6; 6 is at index 7; swap
+</td>
+<td>
+5
+</td>
+</tr>
+<tr>
+<td>
+7
+</td>
+<td>
+1 2 3 4 5 6 <b>7</b>
+</td>
+<td>
+7 is in place
+</td>
+<td>
+5
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<figcaption>
+The algorithm on <code>7 1 3 2 4 5 6</code>. One pass from left to right; every index is either already correct or fixed with one swap. The answer is 5.
+</figcaption>
+</figure>
+<p>With two arrays and in-place updates this takes linear time. In Java or Python you would write it
+down in a few minutes. Now let’s do it in Haskell.</p>
+<h1 id="solution-1-recursion-and-persistent-maps">Solution 1: recursion and persistent maps</h1>
+<p>The project is a plain <code>cabal init</code> with the stub code from HackerRank pasted into <code>Main.hs</code>. The
+stub needs a few packages added to <code>build-depends</code>: <code>array</code>, <code>split</code> and <code>containers</code>. I also generated a local Hoogle database, so
+that documentation was one search away. That turned out to be useful more than once.</p>
+<p>A Haskell list is not something you can index or update efficiently. The simplest replacement for
+“an array indexed by integers” in the standard libraries is <code>IntMap</code> from <code>containers</code>, so the
+first solution uses two maps where the idea has two arrays:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.IntMap.Strict</span> ((!))</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="kw">qualified</span> <span class="dt">Data.IntMap.Strict</span> <span class="kw">as</span> <span class="dt">IntMap</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.List</span> (foldl')</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="ot">minimumSwaps ::</span> [<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">Int</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>minimumSwaps input <span class="ot">=</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> indexedInput <span class="ot">=</span> <span class="fu">zip</span> [<span class="dv">1</span> <span class="op">..</span>] input</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>      elements <span class="ot">=</span> IntMap.fromList indexedInput</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>      elementPositions <span class="ot">=</span> buildElementPositions indexedInput</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>      maxIdx <span class="ot">=</span> IntMap.size elements</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>      go numSwaps idx elements elementPositions</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">|</span> idx <span class="op">==</span> maxIdx <span class="ot">=</span> numSwaps</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>        <span class="op">|</span> elements <span class="op">!</span> idx <span class="op">==</span> idx <span class="ot">=</span> go numSwaps (idx <span class="op">+</span> <span class="dv">1</span>) elements elementPositions</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>        <span class="op">|</span> <span class="fu">otherwise</span> <span class="ot">=</span></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>          <span class="kw">let</span> curEl <span class="ot">=</span> elements <span class="op">!</span> idx</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>              desiredElPosition <span class="ot">=</span> elementPositions <span class="op">!</span> idx</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>              updatedElPositions <span class="ot">=</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>                IntMap.insert curEl desiredElPosition elementPositions</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>              updatedElementes <span class="ot">=</span> IntMap.insert desiredElPosition curEl elements</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>           <span class="kw">in</span> go (numSwaps <span class="op">+</span> <span class="dv">1</span>) (idx <span class="op">+</span> <span class="dv">1</span>) updatedElementes updatedElPositions</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>   <span class="kw">in</span> go <span class="dv">0</span> <span class="dv">1</span> elements elementPositions</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>  <span class="kw">where</span></span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    buildElementPositions indexedInput <span class="ot">=</span></span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>      foldl' (\acc (idx, el) <span class="ot">-&gt;</span> IntMap.insert el idx acc) IntMap.empty indexedInput</span></code></pre></div>
+<p>Piece by piece:</p>
+<ul>
+<li><code>zip [1 ..] input</code> pairs every element with its index, starting from 1.</li>
+<li><code>elements</code> maps an index to the element at that index.</li>
+<li><code>elementPositions</code> maps an element to its index. As always with lists, building it is a left
+fold: start from an empty map and insert one pair at a time.</li>
+<li><code>go</code> is the iteration, written as a recursive function. Its arguments are the loop state: the
+number of swaps so far, the current index, and the two maps.</li>
+</ul>
+<p>The three guards in <code>go</code> are the three cases of the idea. If we have reached the last index, we
+are done and return the count. (The last index needs no check: when everything before it is in
+place, the last element must be too.) If the current element is in place, recurse with the next
+index and the same count. Otherwise do the swap and recurse with the count incremented.</p>
+<p>The swap is where purity shows. A map cannot be updated in place. <code>IntMap.insert</code> returns a <em>new</em>
+map, and the new maps are what gets passed to the recursive call.</p>
+<p>One detail: only half of the swap is recorded. The code moves the current element to its new
+index, but it never writes <code>idx</code> into <code>elements</code> at <code>idx</code>, and never updates the position of
+<code>idx</code>. Neither is needed, because the iteration never looks back at an index it has passed.</p>
+<p>After a solid round of testing in the REPL, I submitted it to HackerRank, and it passed all the
+tests.</p>
+<h2 id="is-that-it">Is that it?</h2>
+<p>That was not too bad. We solved the problem correctly, and in a purely functional way. But two
+things are not quite right.</p>
+<p>We used maps where the idea uses arrays. Lookups and inserts in a map are not constant time any
+more; they are logarithmic. So this is not the solution we drew on the whiteboard, and its
+complexity is harder to reason about. It is also slower than the two-array solution that you
+could easily write in Java or Python.</p>
+<p>Can we use some more advanced Haskell to implement the real two-array solution?</p>
+<h1 id="solution-2-mutable-arrays-and-st">Solution 2: mutable arrays and ST</h1>
+<p>Three pieces of the standard libraries are needed.</p>
+<ul>
+<li><strong><code>MArray</code></strong> stands for <em>mutable array</em>. It is not a type. It is a type class: an interface that
+several kinds of mutable arrays implement. Its functions create, read and write arrays <em>inside
+some monad</em>.</li>
+<li><strong><code>ST</code></strong> stands for <em>state transformer</em>. It is a monad that lets us run computations with side
+effects, such as writing to an array, and still present the whole thing to the outside world as
+a pure function. <code>runST</code> is the way out of it.</li>
+<li><strong><code>STArray</code></strong> is one implementation of the <code>MArray</code> interface, a mutable array that lives in
+the <code>ST</code> monad.</li>
+</ul>
+<p>With those, the solution looks like this:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Monad</span> (forM_, when)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Monad.ST</span> (<span class="dt">ST</span>, runST)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Array.MArray</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Array.ST</span> (<span class="dt">STArray</span>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.STRef</span> (modifySTRef, newSTRef, readSTRef)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="ot">minimumSwapsST ::</span> [<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">Int</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>minimumSwapsST input <span class="ot">=</span> runST <span class="op">$</span> <span class="kw">do</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> inputLen <span class="ot">=</span> <span class="fu">length</span> input</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>      bounds <span class="ot">=</span> (<span class="dv">1</span>, inputLen)</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>  elements <span class="ot">&lt;-</span> newSTArray bounds input</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>  elementPositions <span class="ot">&lt;-</span> newSTArray_ bounds</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>  <span class="co">-- Fill in element positions</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>  forM_ [<span class="dv">1</span> <span class="op">..</span> inputLen] <span class="op">$</span> \idx <span class="ot">-&gt;</span> <span class="kw">do</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>    el <span class="ot">&lt;-</span> readArray elements idx</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    writeArray elementPositions el idx</span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>  numSwaps <span class="ot">&lt;-</span> newSTRef <span class="dv">0</span> <span class="co">-- need a mutable! counter</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>  forM_ [<span class="dv">1</span> <span class="op">..</span> inputLen] <span class="op">$</span> \idx <span class="ot">-&gt;</span> <span class="kw">do</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    el <span class="ot">&lt;-</span> readArray elements idx</span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    when (el <span class="op">/=</span> idx) <span class="op">$</span> <span class="kw">do</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>      desiredElPosition <span class="ot">&lt;-</span> readArray elementPositions idx</span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>      writeArray elementPositions el desiredElPosition</span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>      writeArray elements desiredElPosition el</span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a>      modifySTRef numSwaps (<span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a>  readSTRef numSwaps</span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a>  <span class="kw">where</span></span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a><span class="ot">    newSTArray ::</span> (<span class="dt">Int</span>, <span class="dt">Int</span>) <span class="ot">-&gt;</span> [<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">ST</span> s (<span class="dt">STArray</span> s <span class="dt">Int</span> <span class="dt">Int</span>)</span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a>    newSTArray <span class="ot">=</span> newListArray</span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a><span class="ot">    newSTArray_ ::</span> (<span class="dt">Int</span>, <span class="dt">Int</span>) <span class="ot">-&gt;</span> <span class="dt">ST</span> s (<span class="dt">STArray</span> s <span class="dt">Int</span> <span class="dt">Int</span>)</span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a>    newSTArray_ <span class="ot">=</span> newArray_</span></code></pre></div>
+<p>The type signature is the same as before: a list of integers in, an integer out. All the
+mutation is sealed inside <code>runST</code>.</p>
+<p>Reading from the top:</p>
+<ul>
+<li><code>elements</code> is a mutable array with bounds from 1 to the length of the input, filled from the
+input list.</li>
+<li><code>elementPositions</code> is a mutable array with the same bounds, created uninitialised.</li>
+<li>There is no <code>for</code> loop in Haskell, but there is <code>forM_</code>, which runs a monadic action for every
+element of a list. The first <code>forM_</code> fills in the positions.</li>
+<li>The count of swaps has to be mutable too. In <code>IO</code> that would be an <code>IORef</code>; in <code>ST</code> the same
+thing is called an <code>STRef</code>, with <code>newSTRef</code>, <code>modifySTRef</code> and <code>readSTRef</code>.</li>
+<li>The second <code>forM_</code> is the main loop. <code>when</code> takes a condition and an action, and runs the
+action only if the condition holds. The action is the swap, with the same half-swap shortcut as
+in the first solution.</li>
+<li>The last line reads the counter, and that becomes the result of the whole function.</li>
+</ul>
+<p>It passes the same tests in the REPL and on HackerRank.</p>
+<h2 id="why-the-two-helper-functions">Why the two helper functions?</h2>
+<p>One thing stands out: <code>newSTArray</code> and <code>newSTArray_</code> do nothing. They are <code>newListArray</code> and
+<code>newArray_</code> with a more specific type.</p>
+<p>They are there for the type checker. <code>MArray</code> is an interface with several valid implementations.
+When the code says <code>newListArray bounds input</code> and then only reads and writes through the
+interface, nothing says <em>which</em> implementation to use. The compiler reports that it cannot infer
+the type, and lists two instances that would both fit: <code>STArray</code>, and <code>STUArray</code>, where the U
+stands for unboxed. Since both work, we have to pick one, and the specialised signatures are how
+we pick.</p>
+<h1 id="how-direct-was-the-translation">How direct was the translation?</h1>
+<p>Put the two solutions next to the idea.</p>
+<p>The <code>ST</code> solution looks very close to what we drew on the whiteboard. It has regular loops and
+in-place updates, and it is straightforward to read. Funnily enough, it also looks very close to
+what you would write in an imperative language. It ticks all the boxes: it is straightforward,
+it is aesthetically pleasing, and it should perform well.</p>
+<p>That is, <em>if</em> you have figured out how to use mutable arrays and <code>ST</code>, and memorised the APIs.</p>
+<p>The map solution needs less machinery, and anyone who has written a recursive function over a
+list can follow it. But it is one step removed from the idea: the loop becomes recursion, the
+arrays become maps, and the complexity changes with them.</p>
+<h1 id="yay-or-nay">Yay or nay?</h1>
+<p>Should you use Haskell in coding interviews?</p>
+<p><strong>If you are a Haskell expert</strong>, you can do whatever you want. That’s a no-brainer.</p>
+<p><strong>If you are a Haskell enthusiast</strong>, or one of the few who use Haskell at their day job, you
+probably still want to practise solving interview problems <em>specifically in Haskell</em>. During the
+interview you need all your mental bandwidth for the problem. You cannot afford to spend part of
+it on accidental complexity, such as which function creates an array.</p>
+<p><strong>If you are interested in Haskell but more interested in passing the interview</strong>, then
+something like Java, Scala, Kotlin, Python, or even C is a more practical choice.</p>
+<h1 id="next-time">Next time</h1>
+<p>I made some vague claims about performance above, and guessing is not really part of a
+performance story. In the <a href="../posts/2020-12-06-benchmarking-in-haskell.html">next post</a> we write
+benchmarks for both solutions, see what the actual numbers look like, and compare them with the
+same algorithm in Rust.</p>
+<h1 id="the-video">The video</h1>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/C3_HzCUMaGs" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -83,6 +411,28 @@ To find this out we’re going to solve a typical interview problem in Haskell i
 <li>Coding problem: <a href="https://www.hackerrank.com/challenges/minimum-swaps-2/problem">link to Hackerrank</a>.</li>
 <li>Source code of the solutions: <a href="https://github.com/artempyanykh/blog/tree/master/lab/coding-in-haskell">link to Github</a>.</li>
 </ul>
+<style>
+.fig .swaps-static { width: 100%; border-collapse: collapse; }
+.fig .swaps-static th, .fig .swaps-static td { padding: 0.4rem 0.8rem; border-bottom: 0.1rem solid var(--rule); text-align: left; }
+.fig .swaps-static th { font-family: "Source Sans Pro", sans-serif; font-size: 1.2rem; letter-spacing: 0.08em; text-transform: uppercase; }
+.fig .swaps-static b { color: var(--hl); }
+.swaps-rows { display: grid; gap: 1.4rem; }
+.swaps-row { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: 1.2rem; align-items: center; }
+.swaps-label b, .swaps-label small { display: block; font-family: "Source Sans Pro", sans-serif; }
+.swaps-cells { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.swaps-cell { display: grid; justify-items: center; min-width: 3.6rem; }
+.swaps-cell small { font-size: 1.1rem; }
+.swaps-cell span { display: block; width: 100%; box-sizing: border-box; padding: 0.4rem 0; text-align: center; border: 0.1rem solid var(--ink); background: #fff; }
+.swaps-cell.is-sorted span { background: var(--wash); border-color: #999; color: var(--muted); }
+.swaps-cell.is-cur span { border-color: var(--hl); box-shadow: inset 0 -0.4rem 0 var(--hl); color: var(--ink); font-weight: 600; }
+.swaps-cell.is-other span { border-color: var(--warn); box-shadow: inset 0 -0.4rem 0 var(--warn); font-weight: 600; }
+.swaps-count { margin: 1.6rem 0 0 !important; font-weight: 600; font-variant-numeric: tabular-nums; }
+.swaps-note { margin: 0.6rem 0 1.4rem !important; min-height: 4.4rem; padding-left: 1.2rem; border-left: 0.3rem solid var(--hl); }
+.swaps-note.is-done { font-weight: 600; }
+@media (max-width: 640px) {
+  .swaps-row { grid-template-columns: minmax(0, 1fr); gap: 0.4rem; }
+}
+</style>
   </section>
 
   <div class="endmark" aria-hidden="true">■</div>

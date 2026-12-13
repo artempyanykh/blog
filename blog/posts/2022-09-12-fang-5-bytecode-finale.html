@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Writing a compiler in F#, part 5: bytecode finale &middot; Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="Writing a compiler in F#, part 5: bytecode finale">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://pianykh.com/blog/posts/2022-09-12-fang-5-bytecode-finale.html">
+  <link rel="canonical" href="https://pianykh.com/blog/posts/2022-09-12-fang-5-bytecode-finale.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="../atom.xml">
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="../css/default.css">
+  <link rel="stylesheet" href="../css/syntax.css">
+  
+</head>
+
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <div class="wordmark">
+      <span class="wordmark-link">
+        <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <a xlink:href="/">
+    <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
+  </a>
+
+  <title>Writing a compiler in F#, part 5: bytecode finale</title>
+
+  <rect id="bg" width="726" height="726" rx="47.41" ry="47.41"></rect>
+
+  <g>
+    <path id="letter" d="M1533.7,1732.64c-9.79-25.5-19.58-51-28.48-81.14h-4.45c-6.23,24.73-17.8,53.32-27.59,78.82l-88.1,216.38h-81.87L1459,1600.49c3.56-8.5,5.34-13.91,5.34-17.77,0-4.64-1.78-11.59-6.23-20.87-27.59-65.68-59.62-117.46-112.12-117.46a105.24,105.24,0,0,0-15.13.77l7.12-52.55c7.12-2.32,19.58-3.09,30.26-3.09,84.54,0,124.58,70.32,170.85,177l164.62,380.2h-82.76Z" transform="translate(-1144 -1314)"></path>
+  </g>
+</svg>
+
+        <a href="../"><span class="wordmark-text">ab notes</span></a>
+      </span>
+    </div>
+
+    <nav class="site-nav" aria-label="Site">
+      <a href="../archive.html">Archive</a>
+      <a href="../talks.html">Talks</a>
+      <a href="../about.html">About</a>
+      <a href="../atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <article class="post">
+  <header class="post-head">
+    <div class="kicker"><a href="../topics/compilers.html">compilers</a> <span class="sep">&middot;</span> <a href="../topics/fsharp.html">fsharp</a></div>
+    <h1 class="headline">Writing a compiler in F#, part 5: bytecode finale</h1>
+    <div class="dateline">
+      <time datetime="2022-09-12">September 12, 2022</time>
+      <span class="sep">&middot;</span> 16 min read
+    </div>
+  </header>
+
+  <section class="post-body">
+    <p><em>This is the written companion to <a href="#the-video">part 5 of the video series</a> in which I build a
+compiler backend for Fang, a small functional language, in F#.</em></p>
+<p>After <a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">part 4</a> the bytecode compiler could
+handle integers, arithmetic, comparison, variables and <code>let</code> bindings. That makes a very
+sophisticated calculator with very low utility, since it has no functions. This final part adds
+lambda abstraction, closures, function application and conditionals: the most interesting and
+the most complicated part of the bytecode compiler. A good third of the video is spent debugging,
+and the bugs are worth keeping, so they are here too.</p>
+<script src="../scripts/fang-vm.js" defer></script>
+<!--more-->
+<div class="fang-series">
+<p><strong>Writing a compiler in F#</strong>, a companion to the <a href="../posts/2022-09-12-writing-compiler-series.html">video series</a>:</p>
+<ol>
+<li>
+<a href="../posts/2021-12-28-fang-1-term-reduction.html">Term reduction by substitution</a>
+</li>
+<li>
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">Environments, closures, let-bindings</a>
+</li>
+<li>
+<a href="../posts/2022-05-09-fang-3-bytecode-basics.html">Bytecode basics</a>
+</li>
+<li>
+<a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">Bytecode and let-bindings</a>
+</li>
+<li class="is-here">
+Bytecode finale
+</li>
+</ol>
+</div>
+<p>A few months passed between this part and the previous one. One reason is that I got carried
+away with <a href="https://github.com/artempyanykh/marksman">Marksman</a>, an LSP server for Markdown, which
+is also written in F#.</p>
+<h1 id="how-to-compile-a-lambda">How to compile a lambda</h1>
+<p>Before writing any code, let’s think about how a lambda should be compiled and then executed.
+Take this program:</p>
+<pre><code>let a = 7 in
+let x = 5 in
+let f = (\x. x + a) in
+42 + (f x)</code></pre>
+<p>The code for the first two lines is familiar: <code>IntConst</code>, then <code>EnvSave</code>. Then comes the lambda.
+Its body is code too, and bytecode has to be generated for it. But where does that bytecode go?
+Three observations shape the design.</p>
+<p><strong>1. We need several chunks of instructions.</strong> The body’s code cannot go in line with the rest,
+because it must not run when the lambda is <em>defined</em>. It runs much later, when the lambda is
+<em>called</em>. So a single tape of instructions is not enough. When the generator meets a lambda, it
+starts a new chunk, generates the body there, and gives the chunk a label. At the end all chunks
+can be concatenated into one tape, with the labels patched to point at the right positions, and
+the VM jumps wherever it needs to.</p>
+<p><strong>2. Compiling a lambda must still produce a value on the stack.</strong> Semantically, the lambda is a
+value: it is what gets bound to <code>f</code>. So while the body goes into a separate chunk, the <em>current</em>
+chunk gets an instruction that creates that value, a sort of function pointer.</p>
+<p><strong>3. The value must reference the environment where the lambda was defined.</strong> To <em>generate</em> code
+for the body <code>x + a</code> we need nothing from the environment. To <em>execute</em> it we need to know what
+<code>a</code> is, and that is known where the lambda is defined, not where it is called.</p>
+<p>Put together, the instruction for a lambda is “make a closure”. It takes the lambda’s bound
+variable and the label of the chunk that holds the body. When the VM executes it, it creates a
+closure value out of those two and the current environment.</p>
+<h1 id="chunks">Chunks</h1>
+<p><code>Generate</code> gets one more parameter: the chunk to generate into. The top-level function allocates
+an entry chunk and starts there:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> genBytecode <span class="op">(</span>expr: Expr<span class="op">)</span> : Bytecode =</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> bb = BytecodeBuilder<span class="op">()</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> entryChunk, _ = bb.AllocNamedChunk<span class="op">(</span><span class="st">&quot;entry&quot;</span><span class="op">)</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    bb.Generate<span class="op">(</span>entryChunk, expr<span class="op">)</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    bb.EmitInstr<span class="op">(</span>entryChunk, Instr<span class="kw">.</span>Halt<span class="op">)</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    bb.Build<span class="op">()</span></span></code></pre></div>
+<p>(The <code>Halt</code> at the end was not there at first. It is the subject of <a href="#bug-2-know-thy-halt">bug 2</a>.)</p>
+<p>The builder now holds a list of chunks where it used to hold one buffer, and a mapping from
+labels to places in those chunks:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ChunkNum = <span class="dt">int</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ChunkPointer = <span class="op">{</span> chunk: ChunkNum; offset: <span class="dt">int</span> <span class="op">}</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> BytecodeBuilder<span class="op">()</span> =</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> constPool = ConstPoolBuilder<span class="op">()</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> labelManager = LabelManager<span class="op">()</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> labelMapping: Dictionary&lt;LabelNum, ChunkPointer&gt; = Dictionary<span class="op">()</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> bytecodeChunks: ResizeArray&lt;ResizeArray&lt;Instr&gt;&gt; = ResizeArray<span class="op">()</span></span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.EmitInstr<span class="op">(</span>chunk: ChunkNum, instr: Instr<span class="op">)</span> =</span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>        bytecodeChunks.<span class="op">[</span>chunk<span class="op">]</span>.Add<span class="op">(</span>instr<span class="op">)</span></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.AllocNamedChunk<span class="op">(</span>name: <span class="dt">string</span><span class="op">)</span> : ChunkNum * LabelNum =</span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> labelNum = labelManager.Add<span class="op">(</span>name<span class="op">)</span></span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> chunkNum = bytecodeChunks.Count</span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>        labelMapping.Add<span class="op">(</span>labelNum, <span class="op">{</span> chunk = chunkNum; offset = <span class="dv">0</span> <span class="op">})</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>        bytecodeChunks.Add<span class="op">(</span>ResizeArray<span class="op">())</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>        chunkNum, labelNum</span></code></pre></div>
+<p>Labels are numbers in the bytecode, for the same reason that variable names are. The
+<code>LabelManager</code> hands them out. Every lambda asks for a chunk called <code>L</code>, so the manager makes
+names unique by appending a number when a name is already taken:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> LabelNum = <span class="dt">int</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> LabelManager<span class="op">()</span> =</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> name2num: Dictionary&lt;<span class="dt">string</span>, LabelNum&gt; = Dictionary<span class="op">()</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.Add<span class="op">(</span>label: <span class="dt">string</span><span class="op">)</span> : LabelNum =</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> nextNum = name2num.Count</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> uniqueName =</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>            <span class="kw">if</span> name2num.ContainsKey<span class="op">(</span>label<span class="op">)</span> <span class="kw">then</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>                $<span class="st">&quot;{label}{nextNum}&quot;</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>            <span class="kw">else</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>                label</span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>        name2num.Add<span class="op">(</span>uniqueName, nextNum<span class="op">)</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        nextNum</span></code></pre></div>
+<h1 id="code-generation-for-functions">Code generation for functions</h1>
+<p>Three new instructions:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>    | MakeClosure <span class="kw">of</span> var: ConstNum * code: LabelNum</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    | Apply</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    | Return</span></code></pre></div>
+<p><strong>Abstraction.</strong> Allocate a chunk, generate the body into it, and finish the chunk with <code>Return</code>,
+because whoever jumps to this code will need to get back to where they were. Then emit
+<code>MakeClosure</code> into the <em>current</em> chunk:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>        | Abs <span class="op">(</span>var, body<span class="op">)</span> -&gt;</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> bodyChunk, bodyLabel = this.AllocNamedChunk<span class="op">(</span><span class="st">&quot;L&quot;</span><span class="op">)</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>bodyChunk, body<span class="op">)</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>bodyChunk, Instr<span class="kw">.</span>Return<span class="op">)</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> varNum = constPool.Add<span class="op">(</span>var<span class="op">)</span></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>chunk, Instr<span class="kw">.</span>MakeClosure<span class="op">(</span>varNum, bodyLabel<span class="op">))</span></span></code></pre></div>
+<p><strong>Application</strong> is easier. Generate the argument, generate the function, emit <code>Apply</code>:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>        | App <span class="op">(</span>expr, arg<span class="op">)</span> -&gt;</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>chunk, arg<span class="op">)</span> //<span class="co"> stack: argValue</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>chunk, expr<span class="op">)</span> //<span class="co"> stack: argValue closureValue</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>chunk, Instr<span class="kw">.</span>Apply<span class="op">)</span> //<span class="co"> stack: applicationValue</span></span></code></pre></div>
+<p><code>Apply</code> has no arguments of its own. It finds the closure on top of the stack and the argument
+right below it.</p>
+<h1 id="stitching-the-chunks-together">Stitching the chunks together</h1>
+<p>Now the hard part of the generator. The builder has a list of chunks, and the VM wants a flat
+array of instructions. <code>Build</code> has to do two things: concatenate the chunks, and resolve every
+label to a position in the final array.</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.Build<span class="op">()</span> =</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> flatBytecode: ResizeArray&lt;Instr&gt; = ResizeArray<span class="op">()</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> chunkOffsets: ResizeArray&lt;<span class="dt">int</span>&gt; = ResizeArray<span class="op">()</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> <span class="kw">mutable</span> currentOffset = <span class="dv">0</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">for</span> chunk <span class="kw">in</span> bytecodeChunks <span class="kw">do</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>            chunkOffsets.Add<span class="op">(</span>currentOffset<span class="op">)</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>            flatBytecode.AddRange<span class="op">(</span>chunk<span class="op">)</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>            currentOffset &lt;- currentOffset + chunk.Count</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> labelOffsets = Array<span class="kw">.</span>zeroCreate labelMapping.Count</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> labelNames = Array<span class="kw">.</span>zeroCreate labelMapping.Count</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>        <span class="kw">for</span> labelName, labelNum <span class="kw">in</span> labelManager.Labels <span class="kw">do</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> mapping = labelMapping.<span class="op">[</span>labelNum<span class="op">]</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> chunkOffset =</span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>                chunkOffsets.<span class="op">[</span>mapping.chunk<span class="op">]</span> + mapping.offset</span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>            labelNames.<span class="op">[</span>labelNum<span class="op">]</span> &lt;- constPool.Add<span class="op">(</span>labelName<span class="op">)</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>            labelOffsets.<span class="op">[</span>labelNum<span class="op">]</span> &lt;- chunkOffset</span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> instr = Array<span class="kw">.</span>ofSeq flatBytecode</span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> constPool = constPool.Build<span class="op">()</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> labels =</span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>            <span class="op">{</span> names = labelNames</span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>              offsets = labelOffsets <span class="op">}</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>        <span class="op">{</span> instr = instr</span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>          labels = labels</span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>          constPool = constPool <span class="op">}</span></span></code></pre></div>
+<p>The chunks are concatenated in the order they were created, with no reordering. It would be
+interesting to see whether placing chunks that are used together close to each other makes
+anything faster, but that is not needed to get things working.</p>
+<p>The <code>Bytecode</code> type is no longer a bare array. It is a record with the instructions and the
+table of label offsets. In the repository it also carries the constant pool and the label names,
+which is the debug information that was missing in part 4.</p>
+<figure class="fig" id="fang-chunks">
+<div class="fig-body">
+<div class="fang-chunks fig-mono">
+<div class="col">
+<div class="cap">
+Chunks in the builder
+</div>
+<div class="chunk">
+<div class="name">
+entry
+</div>
+<pre>MakeClosure x, L
+EnvSave     plus42
+IntConst    3
+EnvLoad     plus42
+Apply
+EnvRestore  plus42
+Halt</pre>
+</div>
+<div class="chunk is-hl">
+<div class="name">
+L
+</div>
+<pre>EnvLoad     x
+IntConst    42
+IntBinaryOp Add
+Return</pre>
+</div>
+</div>
+<div class="arrow">
+Build →
+</div>
+<div class="col">
+<div class="cap">
+Flat bytecode
+</div>
+<div class="chunk">
+<pre> 0  MakeClosure x, L
+ 1  EnvSave     plus42
+ 2  IntConst    3
+ 3  EnvLoad     plus42
+ 4  Apply
+ 5  EnvRestore  plus42
+ 6  Halt
+<b> 7  EnvLoad     x
+ 8  IntConst    42
+ 9  IntBinaryOp Add
+10  Return</b></pre>
+</div>
+<div class="cap">
+Label offsets
+</div>
+<div class="chunk">
+<pre>entry ↦ 0
+<b>L     ↦ 7</b></pre>
+</div>
+</div>
+</div>
+</div>
+<figcaption>
+The program <code>let plus42 x = x + 42 in plus42 3</code>. The lambda’s body is generated into its own chunk. <code>Build</code> appends it after the entry chunk and records that label <code>L</code> now means position 7.
+</figcaption>
+</figure>
+<h1 id="closures-in-the-virtual-machine">Closures in the virtual machine</h1>
+<p>The VM gets a new kind of value. A closure has an environment, the number of its variable, and a
+code pointer in the form of a label:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>    <span class="kw">type</span> Value =</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>        | Int <span class="kw">of</span> intVal: <span class="dt">int</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>        | Closure <span class="kw">of</span> closureVal: Closure</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>        | Blackhole</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">and</span> Env = Map&lt;ConstNum, Value&gt;</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">and</span> Closure =</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">{</span> <span class="kw">mutable</span> env: Env</span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>          var: ConstNum</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>          codePointer: LabelNum <span class="op">}</span></span></code></pre></div>
+<p><code>MakeClosure</code> is straightforward: build the value from the instruction’s two arguments and the
+current environment, and push it.</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>MakeClosure <span class="op">(</span>var, code<span class="op">)</span> -&gt;</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> closure =</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>                        Value<span class="kw">.</span>Closure</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>                            <span class="op">{</span> env = env</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>                              var = var</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>                              codePointer = code <span class="op">}</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>                    valueStack.Push<span class="op">(</span>closure<span class="op">)</span></span></code></pre></div>
+<p><code>Apply</code> pops the closure and then the argument. It builds the environment for the call, puts the
+current environment aside on the environment stack, and jumps to the closure’s code. But the VM
+also has to find its way back, so the current code pointer is saved as well, on a third stack:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>Apply -&gt;</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> closure = valueStack.Pop<span class="op">()</span> |&gt; Value<span class="kw">.</span>asClosure</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> arg = valueStack.Pop<span class="op">()</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> closureEnv = Map<span class="kw">.</span>add closure.var arg closure.env</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>                    envStack.Push<span class="op">(</span>env<span class="op">)</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>                    env &lt;- closureEnv</span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>                    returnStack.Push<span class="op">(</span>codePointer<span class="op">)</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>                    codePointer &lt;- labelOffsets.<span class="op">[</span>closure.codePointer<span class="op">]</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>Return -&gt;</span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>                    env &lt;- envStack.Pop<span class="op">()</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>                    codePointer &lt;- returnStack.Pop<span class="op">()</span></span></code></pre></div>
+<p><code>Return</code> undoes both: it restores the environment and the code pointer. The function’s result
+needs no handling at all. It is on top of the value stack, which is where the caller expects it.</p>
+<p>That makes three stacks, which is too many. It keeps the implementation simple, so I went with
+it.</p>
+<h1 id="debugging">Debugging</h1>
+<p>At this point two example programs should have worked: <code>plus42</code>, a function of one argument, and
+<code>plusN</code>, a function that returns a function. I ran them, and <em>every</em> example failed, including the
+ones that had worked before.</p>
+<h2 id="bug-1-the-assignment-fiasco">Bug 1: the assignment fiasco</h2>
+<p>The debugger showed that the bytecode coming out of <code>Build</code> was wrong before the VM even
+started. The cause was one character. In <code>Build</code> I had written <code>=</code> where I meant <code>&lt;-</code>. In F#,
+<code>&lt;-</code> assigns to a mutable variable, and <code>=</code> compares. So the line compared two things and threw
+the result away, when it should have replaced one with the other. It is fascinating how small
+things like this can trip you up.</p>
+<h2 id="bug-2-know-thy-halt">Bug 2: know thy halt</h2>
+<p>With that fixed, there was progress: <code>plus42</code> now failed <em>inside the VM</em>. Stepping through it
+showed everything going well for a long time. The closure is created and saved, the argument is
+pushed, the call happens, <code>3 + 42</code> is computed, <code>Return</code> brings us back, the binding’s scope is
+closed… and then the VM carries on.</p>
+<p>Try it. This is the bytecode as it was then:</p>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;let plus42 x = x + 42 in plus42 3&quot;,&quot;instr&quot;:[[&quot;MakeClosure&quot;,1,1],[&quot;EnvSave&quot;,0],[&quot;IntConst&quot;,3],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;EnvRestore&quot;,0],[&quot;EnvLoad&quot;,1],[&quot;IntConst&quot;,42],[&quot;IntBinaryOp&quot;,&quot;Add&quot;],[&quot;Return&quot;]],&quot;offsets&quot;:[0,6],&quot;labels&quot;:[&quot;entry&quot;,&quot;L&quot;],&quot;pool&quot;:[&quot;plus42&quot;,&quot;x&quot;,&quot;entry&quot;,&quot;L&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  MakeClosure x, L
+   1  EnvSave     plus42
+   2  IntConst    3
+   3  EnvLoad     plus42
+   4  Apply
+   5  EnvRestore  plus42
+L:
+   6  EnvLoad     x
+   7  IntConst    42
+   8  IntBinaryOp Add
+   9  Return</pre>
+</div>
+<figcaption>
+The buggy version. The program is finished after instruction 5, with the answer 45 on the stack. Nothing tells the VM to stop, so it walks past the end of the entry chunk into the body of the lambda.
+</figcaption>
+</figure>
+<p>When all the code was one tape, the end of the program was the end of the tape. With chunks, the
+entry chunk is followed by the bodies of lambdas. This is where the <code>Halt</code> instruction, defined
+at the very beginning of part 3 and not used since, finally earns its place: <code>genBytecode</code> emits
+it at the end of the entry chunk.</p>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;let plus42 x = x + 42 in plus42 3&quot;,&quot;instr&quot;:[[&quot;MakeClosure&quot;,1,1],[&quot;EnvSave&quot;,0],[&quot;IntConst&quot;,3],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;EnvRestore&quot;,0],[&quot;Halt&quot;],[&quot;EnvLoad&quot;,1],[&quot;IntConst&quot;,42],[&quot;IntBinaryOp&quot;,&quot;Add&quot;],[&quot;Return&quot;]],&quot;offsets&quot;:[0,7],&quot;labels&quot;:[&quot;entry&quot;,&quot;L&quot;],&quot;pool&quot;:[&quot;plus42&quot;,&quot;x&quot;,&quot;entry&quot;,&quot;L&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  MakeClosure x, L
+   1  EnvSave     plus42
+   2  IntConst    3
+   3  EnvLoad     plus42
+   4  Apply
+   5  EnvRestore  plus42
+   6  Halt
+L:
+   7  EnvLoad     x
+   8  IntConst    42
+   9  IntBinaryOp Add
+  10  Return</pre>
+</div>
+<figcaption>
+The fixed version. <code>Halt</code> ends the entry chunk, and the VM stops with 45 on top of the stack.
+</figcaption>
+</figure>
+<h2 id="bug-3-which-environment">Bug 3: which environment?</h2>
+<p><code>plus42</code> now worked, and <code>plusN</code> still failed, with an error about a name that is not bound. The
+difference between the two programs is that <code>plusN</code> has a lambda inside a lambda:</p>
+<pre><code>let plusN N x = x + N in plusN 3 5</code></pre>
+<p>Stepping through the VM showed that the environment built for a call contained the wrong things.
+I had written <code>Apply</code> so that it extended the <em>current</em> environment with the argument. But the
+whole point of a closure is observation 3 above: the body must run in the environment where the
+lambda was <em>defined</em>. The inner lambda <code>\x. x + N</code> is defined while <code>N</code> is bound to <code>3</code>, and it
+is called later, when that binding is gone.</p>
+<p>Here is the buggy VM running <code>plusN</code>. Watch the environment at the second <code>Apply</code>:</p>
+<figure class="fig fang-vm" data-apply-env="current" data-program="{&quot;src&quot;:&quot;let plusN N x = x + N in plusN 3 5&quot;,&quot;instr&quot;:[[&quot;MakeClosure&quot;,2,1],[&quot;EnvSave&quot;,0],[&quot;IntConst&quot;,5],[&quot;IntConst&quot;,3],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;Apply&quot;],[&quot;EnvRestore&quot;,0],[&quot;Halt&quot;],[&quot;MakeClosure&quot;,1,2],[&quot;Return&quot;],[&quot;EnvLoad&quot;,1],[&quot;EnvLoad&quot;,2],[&quot;IntBinaryOp&quot;,&quot;Add&quot;],[&quot;Return&quot;]],&quot;offsets&quot;:[0,9,11],&quot;labels&quot;:[&quot;entry&quot;,&quot;L&quot;,&quot;L2&quot;],&quot;pool&quot;:[&quot;plusN&quot;,&quot;x&quot;,&quot;N&quot;,&quot;entry&quot;,&quot;L&quot;,&quot;L2&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  MakeClosure N, L
+   1  EnvSave     plusN
+   2  IntConst    5
+   3  IntConst    3
+   4  EnvLoad     plusN
+   5  Apply
+   6  Apply
+   7  EnvRestore  plusN
+   8  Halt
+L:
+   9  MakeClosure x, L2
+  10  Return
+L2:
+  11  EnvLoad     x
+  12  EnvLoad     N
+  13  IntBinaryOp Add
+  14  Return</pre>
+</div>
+<figcaption>
+The buggy version of <code>Apply</code>. The inner closure is created with <code>N ↦ 3</code> in its captured environment, but the call ignores the captured environment, and the lookup of <code>N</code> fails.
+</figcaption>
+</figure>
+<p>The fix is one word: extend <code>closure.env</code>, not <code>env</code>. With it, both examples work:</p>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;let plusN N x = x + N in plusN 3 5&quot;,&quot;instr&quot;:[[&quot;MakeClosure&quot;,2,1],[&quot;EnvSave&quot;,0],[&quot;IntConst&quot;,5],[&quot;IntConst&quot;,3],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;Apply&quot;],[&quot;EnvRestore&quot;,0],[&quot;Halt&quot;],[&quot;MakeClosure&quot;,1,2],[&quot;Return&quot;],[&quot;EnvLoad&quot;,1],[&quot;EnvLoad&quot;,2],[&quot;IntBinaryOp&quot;,&quot;Add&quot;],[&quot;Return&quot;]],&quot;offsets&quot;:[0,9,11],&quot;labels&quot;:[&quot;entry&quot;,&quot;L&quot;,&quot;L2&quot;],&quot;pool&quot;:[&quot;plusN&quot;,&quot;x&quot;,&quot;N&quot;,&quot;entry&quot;,&quot;L&quot;,&quot;L2&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  MakeClosure N, L
+   1  EnvSave     plusN
+   2  IntConst    5
+   3  IntConst    3
+   4  EnvLoad     plusN
+   5  Apply
+   6  Apply
+   7  EnvRestore  plusN
+   8  Halt
+L:
+   9  MakeClosure x, L2
+  10  Return
+L2:
+  11  EnvLoad     x
+  12  EnvLoad     N
+  13  IntBinaryOp Add
+  14  Return</pre>
+</div>
+<figcaption>
+The fixed version. The second call runs in the closure's own environment, where <code>N</code> is 3, and the result is 8.
+</figcaption>
+</figure>
+<h1 id="recursive-bindings-properly">Recursive bindings, properly</h1>
+<p>In part 4 the <code>EnvUpdate</code> instruction, which finishes a recursive binding, only updated the
+environment, because there were no closures yet. Now there are, and it needs the same trick
+that the tree interpreter used in
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">part 2</a>. If the value is a closure, its
+captured environment is replaced by the new environment, the one in which the name is bound to
+the closure itself:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>EnvUpdate n -&gt;</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> value = valueStack.Pop<span class="op">()</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>                    env &lt;- Map<span class="kw">.</span>add n value env</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">match</span> value <span class="kw">with</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>                    | Value<span class="kw">.</span>Closure c -&gt; c.env &lt;- env</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>                    | _ -&gt; <span class="op">()</span></span></code></pre></div>
+<p>This is why the closure’s <code>env</code> field is mutable.</p>
+<h1 id="conditionals">Conditionals</h1>
+<p>The last piece is <code>if</code>. The predicate comes first: we need its value before deciding which branch
+to take, so its code is generated into the current chunk. For the branches I chose this shape:</p>
+<pre><code>        code for the predicate
+        JumpTrue TB
+        code for the false branch
+        Jump CONT
+TB:     code for the true branch
+CONT:   Nop</code></pre>
+<p>If the predicate is true, <code>JumpTrue</code> jumps over the false branch to the true branch. If it is
+false, execution falls through into the false branch, and the unconditional <code>Jump</code> at its end
+skips the true branch. Either way exactly one branch runs, and both paths meet at <code>CONT</code>.</p>
+<p>That takes three new instructions:</p>
+<div class="sourceCode" id="cb15"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>    | Jump <span class="kw">of</span> LabelNum</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    | JumpTrue <span class="kw">of</span> LabelNum</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    | Nop</span></code></pre></div>
+<p><code>Nop</code> does nothing. It exists so that the label <code>CONT</code> has an instruction to be bound to.</p>
+<p>There is one complication. Until now a label always pointed at the beginning of a chunk. These
+labels point into the middle of one, and where exactly is only known once the code before them
+has been generated. So a label is first created unbound, and is bound later to a chunk <em>and an
+offset within it</em>, which is what the <code>ChunkPointer</code> type above is for:</p>
+<div class="sourceCode" id="cb16"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>        | Cond <span class="op">(</span>pred, trueBranch, falseBranch<span class="op">)</span> -&gt;</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>chunk, pred<span class="op">)</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> tbLabel = labelManager.Add<span class="op">(</span><span class="st">&quot;TB&quot;</span><span class="op">)</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> contLabel = labelManager.Add<span class="op">(</span><span class="st">&quot;CONT&quot;</span><span class="op">)</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>chunk, Instr<span class="kw">.</span>JumpTrue tbLabel<span class="op">)</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>chunk, falseBranch<span class="op">)</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>chunk, Instr<span class="kw">.</span>Jump contLabel<span class="op">)</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>            this.BindLabel<span class="op">(</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>                tbLabel,</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>                <span class="op">{</span> chunk = chunk</span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>                  offset = bytecodeChunks.<span class="op">[</span>chunk<span class="op">]</span>.Count <span class="op">}</span></span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>            <span class="op">)</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>chunk, trueBranch<span class="op">)</span></span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>            this.BindLabel<span class="op">(</span></span>
+<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>                contLabel,</span>
+<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a>                <span class="op">{</span> chunk = chunk</span>
+<span id="cb16-21"><a href="#cb16-21" aria-hidden="true" tabindex="-1"></a>                  offset = bytecodeChunks.<span class="op">[</span>chunk<span class="op">]</span>.Count <span class="op">}</span></span>
+<span id="cb16-22"><a href="#cb16-22" aria-hidden="true" tabindex="-1"></a>            <span class="op">)</span></span>
+<span id="cb16-23"><a href="#cb16-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-24"><a href="#cb16-24" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>chunk, Instr<span class="kw">.</span>Nop<span class="op">)</span></span></code></pre></div>
+<p>In the VM, a jump is an assignment to the code pointer:</p>
+<div class="sourceCode" id="cb17"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>JumpTrue label -&gt;</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> predValue = valueStack.Pop<span class="op">()</span> |&gt; Value<span class="kw">.</span>asInt</span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">if</span> predValue &lt;&gt; <span class="dv">0</span> <span class="kw">then</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>                        codePointer &lt;- labelOffsets.<span class="op">[</span>label<span class="op">]</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>Jump label -&gt; codePointer &lt;- labelOffsets.<span class="op">[</span>label<span class="op">]</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>Nop -&gt; <span class="op">()</span></span></code></pre></div>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;if 1 &lt; 2 then 10 else 20&quot;,&quot;instr&quot;:[[&quot;IntConst&quot;,1],[&quot;IntConst&quot;,2],[&quot;IntBinaryOp&quot;,&quot;Less&quot;],[&quot;JumpTrue&quot;,1],[&quot;IntConst&quot;,20],[&quot;Jump&quot;,2],[&quot;IntConst&quot;,10],[&quot;Nop&quot;],[&quot;Halt&quot;]],&quot;offsets&quot;:[0,6,7],&quot;labels&quot;:[&quot;entry&quot;,&quot;TB&quot;,&quot;CONT&quot;],&quot;pool&quot;:[&quot;entry&quot;,&quot;TB&quot;,&quot;CONT&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  IntConst    1
+   1  IntConst    2
+   2  IntBinaryOp Less
+   3  JumpTrue    TB
+   4  IntConst    20
+   5  Jump        CONT
+TB:
+   6  IntConst    10
+CONT:
+   7  Nop
+   8  Halt</pre>
+</div>
+<figcaption>
+A conditional on its own: <code>if 1 &lt; 2 then 10 else 20</code>. The predicate is true, so the VM jumps over the false branch.
+</figcaption>
+</figure>
+<h2 id="bug-4-jump-jump-jump">Bug 4: jump, jump, jump</h2>
+<p>With conditionals in, the Fibonacci program should have worked. It hung. I suspected
+<code>EnvUpdate</code>, but the bytecode for the body of <code>fib</code> looked odd, and walking through the
+generator once more found it: I had created the two labels and never emitted the <code>JumpTrue</code>
+instruction. Without it the false branch always runs, and for <code>fib</code> the false branch is the
+recursive one, so the recursion never stops.</p>
+<h1 id="all-together">All together</h1>
+<p>With that fixed, everything works: the simple examples, multiple applications of lambdas, and
+Fibonacci. In the video the bytecode interpreter is also quite a bit faster than the tree
+interpreter, which, given how much more effort it took, is kind of expected. (It is not the whole
+story; see <a href="#numbers">the numbers</a> below.) The one rough edge is the bad recursive
+binding <code>let rec x = 1 + x in x</code>: it fails, as it should, but the error message is not as good as
+the tree interpreter’s.</p>
+<p>Here is the whole machine at work on a recursive function. This program uses every instruction
+introduced in parts 3 to 5 except unary negation.</p>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;let rec fib n = if n &lt; 2 then 1 else fib (n - 1) + fib (n - 2) in fib 3&quot;,&quot;instr&quot;:[[&quot;Blackhole&quot;],[&quot;EnvSave&quot;,0],[&quot;MakeClosure&quot;,1,1],[&quot;EnvUpdate&quot;,0],[&quot;IntConst&quot;,3],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;EnvRestore&quot;,0],[&quot;Halt&quot;],[&quot;EnvLoad&quot;,1],[&quot;IntConst&quot;,2],[&quot;IntBinaryOp&quot;,&quot;Less&quot;],[&quot;JumpTrue&quot;,2],[&quot;EnvLoad&quot;,1],[&quot;IntConst&quot;,1],[&quot;IntBinaryOp&quot;,&quot;Sub&quot;],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;EnvLoad&quot;,1],[&quot;IntConst&quot;,2],[&quot;IntBinaryOp&quot;,&quot;Sub&quot;],[&quot;EnvLoad&quot;,0],[&quot;Apply&quot;],[&quot;IntBinaryOp&quot;,&quot;Add&quot;],[&quot;Jump&quot;,3],[&quot;IntConst&quot;,1],[&quot;Nop&quot;],[&quot;Return&quot;]],&quot;offsets&quot;:[0,9,25,26],&quot;labels&quot;:[&quot;entry&quot;,&quot;L&quot;,&quot;TB&quot;,&quot;CONT&quot;],&quot;pool&quot;:[&quot;fib&quot;,&quot;n&quot;,&quot;entry&quot;,&quot;L&quot;,&quot;TB&quot;,&quot;CONT&quot;]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">entry:
+   0  Blackhole
+   1  EnvSave     fib
+   2  MakeClosure n, L
+   3  EnvUpdate   fib
+   4  IntConst    3
+   5  EnvLoad     fib
+   6  Apply
+   7  EnvRestore  fib
+   8  Halt
+L:
+   9  EnvLoad     n
+  10  IntConst    2
+  11  IntBinaryOp Less
+  12  JumpTrue    TB
+  13  EnvLoad     n
+  14  IntConst    1
+  15  IntBinaryOp Sub
+  16  EnvLoad     fib
+  17  Apply
+  18  EnvLoad     n
+  19  IntConst    2
+  20  IntBinaryOp Sub
+  21  EnvLoad     fib
+  22  Apply
+  23  IntBinaryOp Add
+  24  Jump        CONT
+TB:
+  25  IntConst    1
+CONT:
+  26  Nop
+  27  Return</pre>
+</div>
+<figcaption>
+<code>fib 3</code> from start to finish. Press Run and watch the return stack grow and shrink with the recursion. Label <code>L</code> is the body of <code>fib</code>; <code>TB</code> and <code>CONT</code> belong to its conditional.
+</figcaption>
+</figure>
+<h1 id="numbers">Numbers</h1>
+<p>Part 2 ended with timings, so here is the same benchmark for the whole series: <code>fib 30</code>, run on
+all three back ends. These are fresh measurements and not the ones from the videos. I took them
+on an Apple M1 Pro with the .NET 9 SDK, as the median of five runs after one warm-up run, so they
+are not comparable with the numbers in part 2, which came from a different machine.</p>
+<figure class="fig" id="fang-times-5">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row">
+<span class="name">Substitution <small>part 1, fixed-point, release</small></span><span class="bar"><i style="width:82%"></i><em>3.27 s</em></span>
+</div>
+<div class="row">
+<span class="name">Tree interpreter <small>part 2, debug build</small></span><span class="bar"><i style="width:36.1%"></i><em>1.44 s</em></span>
+</div>
+<div class="row">
+<span class="name">Tree interpreter <small>part 2, release build</small></span><span class="bar"><i style="width:12.8%"></i><em>0.51 s</em></span>
+</div>
+<div class="row is-hl">
+<span class="name">Bytecode VM <small>part 5, debug build</small></span><span class="bar"><i style="width:19.8%"></i><em>0.79 s</em></span>
+</div>
+<div class="row is-hl">
+<span class="name">Bytecode VM <small>part 5, release build</small></span><span class="bar"><i style="width:18.8%"></i><em>0.75 s</em></span>
+</div>
+<div class="row">
+<span class="name">Python 3 <small>for reference</small></span><span class="bar"><i style="width:1.8%"></i><em>0.07 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+Time to compute <code>fib 30</code>; shorter is better. The tree interpreter and the VM run the <code>let rec</code> definition. The substitution interpreter has no <code>let</code>, so it runs the fixed-point version.
+</figcaption>
+</figure>
+<p>In a debug build, which is what I was running in the video, the bytecode VM is almost twice as
+fast as the tree interpreter: 0.79 seconds against 1.44. That matches what I saw on screen.</p>
+<p>In a release build the picture flips. The tree interpreter becomes almost three times faster, and
+the VM barely changes, so the tree interpreter wins: 0.51 seconds against 0.75. The time to
+generate the bytecode does not matter here; it is too small to measure next to the run itself.</p>
+<p>So the VM, as written, does not yet earn its extra complexity. The reason is the one given in the
+closing remarks below: every function call copies an immutable map, pushes onto three stacks and
+looks names up by number in that map, and none of that gets cheaper when the compiler optimises
+the run loop around it. A VM is faster than a tree walker when its instructions are cheap, and
+these are not cheap yet. Python, which is also a bytecode VM, shows how much room there is.</p>
+<h1 id="whats-next">What’s next</h1>
+<p>We now have a fully functional bytecode compiler for a small, OCaml-like functional language.
+Two closing remarks.</p>
+<p>First, everything in Fang happens in memory. A logical next step is to serialise the bytecode
+and dump it into a file, and then perhaps to implement the virtual machine in another language,
+such as Rust. That would be an interesting exercise, and it would achieve a true separation
+between compiling code and executing it.</p>
+<p>Second, the bytecode is far from optimal. Function application is <em>the</em> operation in a
+functional language, and right now it is heavy, because it involves a lot of manipulation of
+maps. With some time and energy it could be optimised. In the real world there would also be
+another layer between the AST and the code generator, an intermediate representation, where
+most transformations and optimisations happen. None of that changes the fundamentals covered in
+this series.</p>
+<p>The source code of Fang is <a href="https://github.com/artempyanykh/Fang">on GitHub</a>; the code generator
+and the VM live in <code>Core/Bytecode.fs</code>.</p>
+<h1 id="the-video">The video</h1>
+<div class="video-container">
+<iframe class="video" src="https://www.youtube.com/embed/5mvQOScXDl0" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
+</iframe>
+</div>
+<style>
+.fang-chunks { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.6rem; align-items: center; }
+.fang-chunks .col { display: grid; gap: 0.8rem; }
+.fang-chunks .cap { font-family: "Source Sans Pro", sans-serif; font-size: 1.2rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.fang-chunks .chunk { border: 0.1rem solid var(--ink); background: #fff; }
+.fang-chunks .chunk.is-hl { border-color: var(--hl); }
+.fang-chunks .chunk .name { padding: 0.2rem 0.8rem; background: var(--ink); color: #fff; }
+.fang-chunks .chunk.is-hl .name { background: var(--hl); }
+.fig .fang-chunks pre { margin: 0; padding: 0.6rem 0.8rem; background: none; border: 0; font: inherit; line-height: 1.45; overflow-x: auto; }
+.fig .fang-chunks pre b { color: var(--hl); font-weight: 600; }
+.fang-chunks .arrow { color: var(--muted); font-family: "Source Sans Pro", sans-serif; white-space: nowrap; }
+@media (max-width: 640px) {
+  .fang-chunks { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+  </section>
+
+  <div class="endmark" aria-hidden="true">■</div>
+</article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">Writing a compiler in F#, part 4: bytecode and let-bindings</a>
+    
+  </div>
+  <div class="post-nav-newer">
+    
+    <span class="post-nav-label">Newer &rarr;</span>
+    <a href="../posts/2022-09-12-writing-compiler-series.html">Writing a compiler in F# (video series)</a>
+    
+  </div>
+</nav>
+
+  </main>
+
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="../atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
+    </nav>
+  </footer>
+
+  <script src="../scripts/site.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
+
+</body>
+
+</html>

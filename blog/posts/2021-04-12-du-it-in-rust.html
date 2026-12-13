@@ -61,7 +61,7 @@
     <h1 class="headline">du it in Rust: async, tokio, streams, and surprises about perf</h1>
     <div class="dateline">
       <time datetime="2021-04-12">April 12, 2021</time>
-      <span class="sep">&middot;</span> 2 min read
+      <span class="sep">&middot;</span> 15 min read
     </div>
   </header>
 
@@ -73,27 +73,473 @@ interesting to see where the rewrite will land performance-wise.</p>
 <p>In the meantime, I decided to <strong>take the venerable <code>du</code> utility and re-implement it in
 Rust</strong>. Moreover, I wanted to take full advantage of Rust’s “fearless concurrency” and use <code>async</code>
 and <code>tokio</code> to extract more performance in a multi-core environment.</p>
+<p>The short version of what happened: a 20-line blocking loop was only about 30% slower than <code>du</code>. The
+straightforward async translation of that loop was 12 times slower than <code>du</code> on Linux and 74
+times slower under WSL2. The carefully concurrent async version won only when the disk cache was
+cold, or on Windows.</p>
 <!--more-->
-<p>In this video, I implement a toy clone of <code>du</code> in Rust in 3 different ways:</p>
+<p><em>This post is the written version of <a href="#the-video">the video</a>. The code and the full benchmark
+output are in the <a href="https://github.com/artempyanykh/rdu">rdu repository</a>.</em></p>
+<h1 id="the-plan">The plan</h1>
+<p><code>du</code> calculates disk usage. I only wanted a subset of it: <code>du -hs &lt;dir&gt;</code>, which walks a directory
+tree, adds up the sizes of all the files in it, and prints one human-readable total.</p>
+<p>The plan was to implement this toy clone, <code>rdu</code>, three times:</p>
+<ol type="1">
+<li><strong><code>rdu-sync</code></strong>: regular blocking APIs from the standard library.</li>
+<li><strong><code>rdu-async-seq</code></strong>: a straightforward conversion of the first version to async, using <code>tokio</code>.</li>
+<li><strong><code>rdu-async-par</code></strong>: more advanced machinery from the <code>futures</code> crate (streams,
+<code>FuturesUnordered</code>, <code>select!</code>) to extract more parallelism out of the async code.</li>
+</ol>
+<p>Then benchmark all three against the real <code>du</code> and see how it goes.</p>
+<p>All three share the command-line interface, which takes about two minutes to write with <code>clap</code>
+(version <code>3.0.0-beta.2</code> at the time). The doc comments become the help text:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="at">#[</span>derive<span class="at">(</span>Clap<span class="at">)]</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="at">#[</span>clap<span class="at">(</span>version <span class="op">=</span> <span class="pp">crate_version!</span><span class="at">()</span><span class="op">,</span> author <span class="op">=</span> <span class="pp">crate_authors!</span><span class="at">())]</span></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="co">/// Calculate space usage of a directory tree</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="kw">pub</span> <span class="kw">struct</span> Opts <span class="op">{</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">/// Directory to start from (default = current directory)</span></span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">pub</span> dir<span class="op">:</span> <span class="dt">Option</span><span class="op">&lt;</span><span class="dt">PathBuf</span><span class="op">&gt;,</span></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    <span class="at">#[</span>clap<span class="at">(</span>short<span class="op">,</span> long<span class="at">)]</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">pub</span> human_readable<span class="op">:</span> <span class="dt">bool</span><span class="op">,</span></span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    <span class="at">#[</span>clap<span class="at">(</span>short<span class="op">,</span> long<span class="at">)]</span></span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">pub</span> summarize<span class="op">:</span> <span class="dt">bool</span><span class="op">,</span></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The two flags do nothing. They exist so that <code>rdu -hs dir</code> and <code>du -hs dir</code> can be invoked the
+same way, which makes the benchmarks easier to set up.</p>
+<h1 id="version-1-blocking">Version 1: blocking</h1>
+<p>The idea is simple. Keep a list of paths that still have to be looked at, starting with the root
+directory. Take a path off the list and fetch its metadata. If it is a file, add its size to a
+counter. If it is a directory, list it and put all its entries on the list. Repeat until the list
+is empty.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> calc_space_usage(path<span class="op">:</span> <span class="dt">PathBuf</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">u64</span><span class="op">,</span> <span class="pp">io::</span><span class="bu">Error</span><span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> paths <span class="op">=</span> <span class="pp">vec!</span>[path]<span class="op">;</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="kw">let</span> <span class="cn">Some</span>(path) <span class="op">=</span> paths<span class="op">.</span>pop() <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> meta <span class="op">=</span> <span class="pp">fs::</span>symlink_metadata(<span class="op">&amp;</span>path)<span class="op">?;</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> file_type <span class="op">=</span> meta<span class="op">.</span>file_type()<span class="op">;</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> file_type<span class="op">.</span>is_symlink() <span class="op">{</span></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>            <span class="co">// don't follow symlinks</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_dir() <span class="op">{</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> entries <span class="op">=</span> <span class="pp">fs::</span>read_dir(<span class="op">&amp;</span>path)<span class="op">?;</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> entry <span class="kw">in</span> entries <span class="op">{</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>                <span class="kw">let</span> entry <span class="op">=</span> entry<span class="op">?;</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>                paths<span class="op">.</span>push(entry<span class="op">.</span>path())<span class="op">;</span></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_file() <span class="op">{</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>            size <span class="op">+=</span> meta<span class="op">.</span>len()<span class="op">;</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>(size)</span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>That is the whole implementation. A few things came up while writing it.</p>
+<p><strong><code>symlink_metadata</code> is a confusing name.</strong> <code>std::fs</code> has two functions for fetching metadata.
+<code>fs::metadata</code> follows symbolic links, so a link that points back up the tree would send this
+loop around forever. <code>du</code> does not follow symlinks unless asked to, and neither should we. The
+function that does not follow them is called <code>fs::symlink_metadata</code>. When I see that name I think
+“metadata of a symlink”, while in fact it means “metadata of a path, without following symlinks”.</p>
+<p><strong>The documentation of iterators makes you dig.</strong> <code>fs::read_dir</code> returns a struct called
+<code>ReadDir</code>. It is an iterator, and what I want to know is the type of its elements. I usually do
+not care which exact struct implements the iterator. But the page for <code>ReadDir</code> does not show the
+element type at first glance: you have to scroll to the trait implementations, find
+<code>impl Iterator for ReadDir</code>, and expand it to see that the item is <code>io::Result&lt;DirEntry&gt;</code>. You
+get used to it, but it is a lot of information that was not needed, in front of the one piece
+that was.</p>
+<p><strong>When the borrow checker complains, clone.</strong> My first signature took <code>&amp;Path</code>, and the queue was
+a vector of references. But <code>entry.path()</code> returns an owned <code>PathBuf</code>, which cannot be pushed
+into a vector of references. So the function takes a <code>PathBuf</code> and <code>main</code> clones the start
+directory. You quickly learn that when you have a problem with the borrow checker you just
+clone, or <code>Arc</code>, or <code>Rc</code>.</p>
+<p><strong>The totals did not match <code>du</code> at first.</strong> With the <code>humansize</code> crate for the output, <code>rdu</code>
+reported a larger number than <code>du -hs</code> on the same directory. Different unit conventions
+(powers of 10 or powers of 2) were my first guess, and they were not the cause. Hard links were:
+<code>du</code> counts a file with several hard links once, and my loop counts it every time it meets it.
+With <code>du -l</code>, which counts hard-linked files each time, the two numbers were close enough.</p>
+<h2 id="how-does-it-compare-to-du">How does it compare to du?</h2>
+<p>For benchmarks I used <a href="https://github.com/sharkdp/hyperfine"><code>hyperfine</code></a>, one of the new generation of command-line tools
+written in Rust. Its <code>-L</code> option takes a list of values for a parameter and runs the command once
+per value, which is exactly what is needed to compare several binaries:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">hyperfine</span> <span class="at">-L</span> exe du,target/release/rdu-sync <span class="st">'{exe} -hs ~/dev/rdu-test/'</span></span></code></pre></div>
+<p>The test directory holds checkouts of five large projects: the Linux kernel, the JDK, Emacs,
+Dotty and rust-analyzer.</p>
+<p>On native Linux with a warm disk cache, <code>du</code> took 262 ms and <code>rdu-sync</code> took 345 ms. So <code>du</code> is
+about 1.3 times faster. For 20 lines of straightforward code, I think that is a good result.</p>
+<h1 id="version-2-async-the-naive-way">Version 2: async, the naive way</h1>
+<p><code>tokio</code> has a file system module, <code>tokio::fs</code>, that mimics <code>std::fs</code> very closely but exposes
+async functions. So the most direct translation is to replace <code>std::fs</code> with <code>tokio::fs</code> and
+insert <code>.await</code> wherever the compiler asks for it:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> calc_space_usage(path<span class="op">:</span> <span class="dt">PathBuf</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">u64</span><span class="op">,</span> <span class="pp">io::</span><span class="bu">Error</span><span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> meta_queue <span class="op">=</span> <span class="pp">vec!</span>[path]<span class="op">;</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="kw">let</span> <span class="cn">Some</span>(path) <span class="op">=</span> meta_queue<span class="op">.</span>pop() <span class="op">{</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> meta <span class="op">=</span> <span class="pp">fs::</span>symlink_metadata(<span class="op">&amp;</span>path)<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> file_type <span class="op">=</span> meta<span class="op">.</span>file_type()<span class="op">;</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> file_type<span class="op">.</span>is_symlink() <span class="op">{</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>            <span class="co">// don't follow symlinks</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_dir() <span class="op">{</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> <span class="kw">mut</span> entries <span class="op">=</span> <span class="pp">fs::</span>read_dir(<span class="op">&amp;</span>path)<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">while</span> <span class="kw">let</span> <span class="cn">Some</span>(entry) <span class="op">=</span> entries<span class="op">.</span>next_entry()<span class="op">.</span><span class="kw">await</span><span class="op">?</span> <span class="op">{</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>                meta_queue<span class="op">.</span>push(entry<span class="op">.</span>path())<span class="op">;</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_file() <span class="op">{</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>            size <span class="op">+=</span> meta<span class="op">.</span>len()<span class="op">;</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>(size)</span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>The differences from the blocking version are minor:</p>
 <ul>
-<li>using standard library and blocking APIs,</li>
-<li>using async and tokio, but doing naive sequential processing,</li>
-<li>using more advances async features (streams, <code>FuturesUnordered</code>, select) to extract more parallelism out of the async code.</li>
+<li>the function is <code>async</code>, and <code>main</code> is too. Rust’s <code>main</code> cannot be async, so it is annotated
+with <code>#[tokio::main]</code>, a macro that generates a regular <code>main</code> which starts the tokio runtime
+and runs ours inside it;</li>
+<li>three <code>.await</code>s;</li>
+<li>a <code>while</code> loop where there was a <code>for</code> loop. <code>std</code>’s <code>ReadDir</code> is an iterator. Async Rust has
+no asynchronous iterators that a <code>for</code> loop understands, so tokio’s <code>ReadDir</code> offers an async
+method <code>next_entry</code> to call in a loop.</li>
 </ul>
-<p>Finally, all versions are benchmarked on Windows, WSL2, and Linux with surprising performance results!</p>
+<h2 id="why-it-cannot-be-faster">Why it cannot be faster</h2>
+<p>It would not be fair to expect better performance from this version. It does the same work in
+the same order as the blocking one: one path at a time, each step waiting for the previous one.
+Nothing runs concurrently. What it adds is overhead: every <code>.await</code> creates a future, yields
+control to the tokio runtime, and causes context switches.</p>
+<p>There is one more reason, which I did not go into in the video. Operating systems have
+traditionally not offered asynchronous versions of calls like <code>stat</code> and <code>readdir</code>. Tokio’s
+documentation says that <code>tokio::fs</code> therefore runs the ordinary blocking calls on a separate
+thread pool. So each <code>.await</code> here hands a tiny job to another thread and waits for the answer.</p>
+<p>So I expected it to be slower. My guess, said out loud before the benchmark finished, was two or
+three times slower.</p>
+<p>It was not two or three times. I was recording under WSL2, and there the run took almost 20
+seconds, against a third of a second for the blocking version. On native Linux the gap is
+smaller but still large: 3.2 seconds against 0.35.</p>
+<p>That is quite a tax.</p>
+<h1 id="version-3-async-concurrently">Version 3: async, concurrently</h1>
+<p>The naive version has three places where it waits:</p>
+<ol type="1">
+<li>fetching the metadata of a path;</li>
+<li>opening a directory for listing;</li>
+<li>getting the next entry of that listing.</li>
+</ol>
+<p>The idea for the third version is to stop waiting for these one at a time. If there are a
+thousand paths whose metadata we need, ask for all of them and handle each answer as it arrives.
+This may burn more CPU cycles than the blocking version, but it should finish sooner.</p>
+<h2 id="futuresunordered">FuturesUnordered</h2>
+<p>The <code>futures</code> crate has the tool for this: <code>FuturesUnordered</code>. It is a collection of futures. You
+push as many futures into it as you like, and it polls them all. It is also a stream, the async
+counterpart of an iterator: asking it for the next item gives you the result of whichever future
+finishes first.</p>
+<p>So the vector of paths becomes a <code>FuturesUnordered</code> of <em>metadata requests in flight</em>. There is a
+catch. The answer to a metadata request is the metadata alone, and if it describes a directory,
+we need the path to list it. A small helper returns both:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> meta_with_path(path<span class="op">:</span> <span class="dt">PathBuf</span>) <span class="op">-&gt;</span> <span class="pp">io::</span><span class="dt">Result</span><span class="op">&lt;</span>(<span class="dt">PathBuf</span><span class="op">,</span> Metadata)<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> meta <span class="op">=</span> <span class="pp">fs::</span>symlink_metadata(<span class="op">&amp;</span>path)<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>((path<span class="op">,</span> meta))</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h2 id="directory-listings-as-streams">Directory listings as streams</h2>
+<p>The metadata requests now overlap, but walking over a directory’s entries is still a loop that
+waits for each entry in turn. To make the listings overlap with everything else, they have to
+become something that can sit in a queue as well.</p>
+<p>The <code>tokio-stream</code> crate has a wrapper, <code>ReadDirStream</code>, that turns tokio’s <code>ReadDir</code> into a
+stream. And any stream has a method <code>into_future</code>. It returns a future which, when it resolves,
+gives a pair: the next element of the stream, and the rest of the stream. Calling <code>into_future</code>
+on the rest gives the element after that, and so on.</p>
+<p>This is exactly the shape we need. A second <code>FuturesUnordered</code>, the entry queue, holds one
+“next entry, please” future per open directory. When one resolves, we get an entry and the tail
+of that directory’s stream. The entry’s path goes to the metadata queue. The tail goes back into
+the entry queue.</p>
+<h2 id="select">select!</h2>
+<p>Now there are two queues, and we want to react to whichever has something ready first. The
+<code>select!</code> macro from <code>futures</code> does that: it polls several futures or streams at once and runs
+the branch of the one that resolves first. The <code>select_next_some</code> method on a stream exists
+specifically for use inside <code>select!</code>.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> calc_space_usage(path<span class="op">:</span> <span class="dt">PathBuf</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">u64</span><span class="op">,</span> <span class="pp">io::</span><span class="bu">Error</span><span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> meta_queue <span class="op">=</span> <span class="pp">FuturesUnordered::</span>new()<span class="op">;</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    meta_queue<span class="op">.</span>push(meta_with_path(path))<span class="op">;</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> entry_queue <span class="op">=</span> <span class="pp">FuturesUnordered::</span>new()<span class="op">;</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> <span class="kw">mut</span> size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">loop</span> <span class="op">{</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>        <span class="pp">select!</span> <span class="op">{</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>            resolved <span class="op">=</span> meta_queue<span class="op">.</span>select_next_some() <span class="op">=&gt;</span> <span class="op">{</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>                <span class="kw">let</span> (path<span class="op">,</span> meta) <span class="op">=</span> resolved<span class="op">?;</span></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>                <span class="kw">let</span> file_type <span class="op">=</span> meta<span class="op">.</span>file_type()<span class="op">;</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> file_type<span class="op">.</span>is_symlink() <span class="op">{</span></span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>                    <span class="co">// don't follow symlinks</span></span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_dir() <span class="op">{</span></span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> entries <span class="op">=</span> <span class="pp">fs::</span>read_dir(<span class="op">&amp;</span>path)<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> entry_stream <span class="op">=</span> <span class="pp">ReadDirStream::</span>new(entries)<span class="op">;</span></span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>                    entry_queue<span class="op">.</span>push(entry_stream<span class="op">.</span>into_future())<span class="op">;</span></span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> file_type<span class="op">.</span>is_file() <span class="op">{</span></span>
+<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>                    size <span class="op">+=</span> meta<span class="op">.</span>len()<span class="op">;</span></span>
+<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>            <span class="op">},</span></span>
+<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>            (entry<span class="op">,</span> tail) <span class="op">=</span> entry_queue<span class="op">.</span>select_next_some() <span class="op">=&gt;</span> <span class="op">{</span></span>
+<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="kw">let</span> <span class="cn">Some</span>(<span class="cn">Ok</span>(entry)) <span class="op">=</span> entry <span class="op">{</span></span>
+<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>                    entry_queue<span class="op">.</span>push(tail<span class="op">.</span>into_future())<span class="op">;</span></span>
+<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a>                    meta_queue<span class="op">.</span>push(meta_with_path(entry<span class="op">.</span>path()))<span class="op">;</span></span>
+<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a>                <span class="op">}</span></span>
+<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a>            <span class="op">}</span></span>
+<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a>            complete <span class="op">=&gt;</span> <span class="cf">break</span><span class="op">,</span></span>
+<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb6-33"><a href="#cb6-33" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb6-34"><a href="#cb6-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-35"><a href="#cb6-35" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>(size)</span>
+<span id="cb6-36"><a href="#cb6-36" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<figure class="fig" id="rdu-loop">
+<div class="fig-body">
+<div class="rdu-loop">
+<div class="queue">
+<b>meta_queue</b>
+<small>metadata requests in flight, one per path</small>
+<ul>
+<li>
+a <em>file</em> resolves: add its size to the total
+</li>
+<li>
+a <em>directory</em> resolves: open it and put its listing in the entry queue <span class="to">→</span>
+</li>
+</ul>
+</div>
+<div class="queue">
+<b>entry_queue</b>
+<small>“next entry” requests in flight, one per open directory</small>
+<ul>
+<li>
+<span class="to">←</span> an <em>entry</em> resolves: request its metadata
+</li>
+<li>
+and put the <em>rest of the listing</em> back in this queue
+</li>
+<li>
+the listing is <em>exhausted</em>: drop it
+</li>
+</ul>
+</div>
+</div>
+</div>
+<figcaption>
+The two queues feed each other. <code>select!</code> handles whichever has an answer ready, so the program is never waiting on one request while others have finished. The loop ends when both queues are empty.
+</figcaption>
+</figure>
+<p>Three details:</p>
+<ul>
+<li>An infinite <code>loop</code> needs a way out. <code>select!</code> has a special branch, <code>complete</code>, which is taken
+when all the streams are finished. That is where we <code>break</code>. Before I added it, the compiler
+pointed out that the final <code>Ok(size)</code> was unreachable.</li>
+<li>When the entry is <code>None</code>, the directory has no more entries, and its tail is not put back.</li>
+<li>Opening a directory, <code>fs::read_dir(&amp;path).await</code>, is still awaited in place, inside the branch.
+Only metadata requests and “next entry” requests overlap.</li>
+</ul>
+<h2 id="what-it-cost-to-write">What it cost to write</h2>
+<p>This version is quite a bit more complex than the previous two, and writing it was not pleasant.</p>
+<ul>
+<li>rust-analyzer got lost inside <code>select!</code>. A large part of the function was underlined in red in
+the editor while being valid code that compiles and runs. Inferred types were not shown either.</li>
+<li><code>rustfmt</code> does not format code inside <code>select!</code>.</li>
+<li>The types are complicated, and documentation tends to tell you the concrete struct a method
+returns (<code>Next</code>, <code>StreamFuture</code>) when what you want to know is what you get after <code>.await</code>.</li>
+<li>Macros seem to be the answer to everything in Rust. They do help with ergonomics sometimes, and
+sometimes they are just clunky to work with.</li>
+</ul>
+<p>There is also a real problem in the design. It does so much concurrently that on a large enough
+tree it can run out of file descriptors; the default limit is 1024 open files. The right fix is
+some form of back pressure between the queues to keep the number of open directories bounded. I
+did not want to complicate the code further.</p>
+<h1 id="benchmarks">Benchmarks</h1>
+<p>All numbers in this section are from the <a href="https://github.com/artempyanykh/rdu">README of the repository</a>. They are <code>hyperfine</code>
+means over 10 or more runs, on a 6-core AMD Ryzen 5 3600 with 64 GB of RAM and an NVMe SSD,
+summing the same directory of five large source trees. The same machine ran native Linux
+(kernel 5.11), WSL2 (kernel 4.19) and Windows 10. In each chart the fastest program is
+highlighted.</p>
+<h2 id="native-linux-warm-disk-cache">Native Linux, warm disk cache</h2>
+<figure class="fig">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row is-hl">
+<span class="name"><code>du</code></span><span class="bar"><i style="width:6.7%"></i><em>0.26 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-sync</code> <small>blocking</small></span><span class="bar"><i style="width:8.8%"></i><em>0.35 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-seq</code> <small>naive async</small></span><span class="bar"><i style="width:82%"></i><em>3.20 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-par</code> <small>concurrent async</small></span><span class="bar"><i style="width:29.9%"></i><em>1.17 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+Native Linux, everything already in the disk cache. Mean wall-clock time; shorter is better.
+</figcaption>
+</figure>
+<p>The blocking version is 1.3 times slower than <code>du</code>. The naive async version is 12 times slower
+than <code>du</code>. I did not expect a speed-up from it, but 12 times is extreme.</p>
+<p>The concurrent version is much faster than the naive one, at the expense of much more complex
+code. It is still 4.5 times slower than <code>du</code> and more than 3 times slower than the 20-line
+blocking loop. There was real effort put into that code, and it loses to the simplest thing that
+could work.</p>
+<h2 id="native-linux-cold-disk-cache">Native Linux, cold disk cache</h2>
+<p>The same benchmark, but the disk caches are dropped before every run (with
+<code>echo 3 | sudo tee /proc/sys/vm/drop_caches</code>), so that metadata really has to be read from the
+disk.</p>
+<figure class="fig">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row">
+<span class="name"><code>du</code></span><span class="bar"><i style="width:40.7%"></i><em>2.50 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-sync</code> <small>blocking</small></span><span class="bar"><i style="width:42.6%"></i><em>2.62 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-seq</code> <small>naive async</small></span><span class="bar"><i style="width:82%"></i><em>5.04 s</em></span>
+</div>
+<div class="row is-hl">
+<span class="name"><code>rdu-async-par</code> <small>concurrent async</small></span><span class="bar"><i style="width:19.6%"></i><em>1.21 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+Native Linux, disk caches dropped before each run. Mean wall-clock time; shorter is better.
+</figcaption>
+</figure>
+<p>Now the concurrent version wins: it is twice as fast as both <code>du</code> and the blocking version. That
+makes sense, since it has many requests to the disk in flight at once while the others wait for
+each one in turn. I had hoped for more than twice, though.</p>
+<p>The more interesting observation is that its time barely changed: 1.17 seconds warm, 1.21
+seconds cold. It does not seem to care whether the data is cached. That makes it a good
+candidate for cases where fetching metadata is slow, such as files on a remote file system.</p>
+<h2 id="wsl2">WSL2</h2>
+<p>WSL2 is real Linux, but it talks to a hypervisor and not to the hardware directly. I expected it
+to be close to native Linux.</p>
+<figure class="fig">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row is-hl">
+<span class="name"><code>du</code></span><span class="bar"><i style="width:1.1%"></i><em>0.24 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-sync</code> <small>blocking</small></span><span class="bar"><i style="width:1.5%"></i><em>0.32 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-seq</code> <small>naive async</small></span><span class="bar"><i style="width:82%"></i><em>17.72 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-par</code> <small>concurrent async</small></span><span class="bar"><i style="width:32.5%"></i><em>7.02 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+WSL2, warm disk cache. Mean wall-clock time; shorter is better. The first two bars are barely visible at this scale.
+</figcaption>
+</figure>
+<p>For <code>du</code> and the blocking version it is: their times are consistent with native Linux. The async
+versions are devastatingly slow. The naive one is 74 times slower than <code>du</code> and 56 times slower
+than the blocking version. The concurrent one is 29 times slower than <code>du</code>.</p>
+<p>This is the environment I recorded the video in, which is why the numbers I react to on screen
+are these. I do not know why async is <em>so</em> bad here. It could be WSL2, or the older kernel.</p>
+<figure class="fig">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row is-hl">
+<span class="name"><code>du</code></span><span class="bar"><i style="width:17.1%"></i><em>4.82 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-sync</code> <small>blocking</small></span><span class="bar"><i style="width:18.3%"></i><em>5.16 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-seq</code> <small>naive async</small></span><span class="bar"><i style="width:82%"></i><em>23.18 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-par</code> <small>concurrent async</small></span><span class="bar"><i style="width:26.9%"></i><em>7.62 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+WSL2, disk caches dropped before each run. Mean wall-clock time; shorter is better.
+</figcaption>
+</figure>
+<p>With a cold cache under WSL2, even the concurrent version does not catch up with <code>du</code>. But again
+its time hardly depends on the cache: 7.0 seconds warm, 7.6 seconds cold.</p>
+<h2 id="windows-10">Windows 10</h2>
+<p>There is no <code>du</code> on Windows, and I do not know how to clear the disk cache there, so this is a
+limited set: the three versions of <code>rdu</code>, warm cache only.</p>
+<figure class="fig">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row">
+<span class="name"><code>rdu-sync</code> <small>blocking</small></span><span class="bar"><i style="width:37.1%"></i><em>4.78 s</em></span>
+</div>
+<div class="row">
+<span class="name"><code>rdu-async-seq</code> <small>naive async</small></span><span class="bar"><i style="width:82%"></i><em>10.56 s</em></span>
+</div>
+<div class="row is-hl">
+<span class="name"><code>rdu-async-par</code> <small>concurrent async</small></span><span class="bar"><i style="width:25.7%"></i><em>3.31 s</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+Native Windows 10, warm disk cache. Mean wall-clock time; shorter is better.
+</figcaption>
+</figure>
+<p>A very different picture. The blocking version, which took a third of a second on Linux, takes
+almost five seconds here, on the same hardware and the same files. It looks like Windows does
+not optimise this kind of workload the way Linux does. The naive async version is still the
+slowest, and the concurrent one is the best option on Windows: 1.45 times faster than blocking.</p>
+<h1 id="takeaways">Takeaways</h1>
+<p><strong>Async by default may be the wrong default.</strong> I had an implicit assumption that async is better
+than sync, all the time, period. In my projects I reached for async Rust and async APIs by
+default, and assumed that blocking APIs were not worth trying. Reality proved to be more nuanced. A
+20-line blocking implementation beats both async implementations in most of these benchmarks,
+and the code is clearer. There are probably quite a few workloads like this one.</p>
+<p><strong>The naive async trap is easy to fall into.</strong> In this small program it was obvious that the
+second version could not be faster: same sequential processing, plus overhead. In a larger
+system it is much less obvious. It is easy to write this kind of naive async code for some piece
+of functionality, and if it ends up on the critical path, the impact can be huge.</p>
+<p><strong>Async Rust ergonomics are hit or miss.</strong> Sometimes everything flows, and the code is easy to
+write and easy to read. When you try something more complex, it gets ugly quickly: you lose IDE
+support, the types get complicated, you need macros that are hard to understand, and you fight
+the borrow checker more, because objects passed between async tasks have to be owned. Streams in
+particular are not very ergonomic right now. I hope that gets better.</p>
+<p><strong>Performance depends heavily on the platform.</strong> Two things stand out from the benchmarks:</p>
+<ol type="1">
+<li>Synchronous file IO is very fast on Linux, and it is hard to beat <code>du</code>’s performance when the
+disk cache is warm. However, walking the directory tree concurrently can be beneficial when
+the metadata is not in memory and has to be fetched.</li>
+<li>Results vary wildly across operating systems, and even between native Linux and the same
+Linux on a hypervisor, where the gap between blocking and naive async went from 9 times to 56
+times. There is no “one size fits all” solution. To build “the fastest cross-platform <code>du</code>”,
+you would need to tune and benchmark the implementation for each platform and file system
+separately. That takes a lot of effort, but if you care, it has to become part of the process.</li>
+</ol>
+<p>None of this is to say that Rust is to blame for the slow async versions. More likely it is me
+and my implementation. If I did something stupid, let me know.</p>
+<h1 id="the-video">The video</h1>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/35v9BO1g_mA" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
 </div>
-<p>The full set of benchmark results is available on <a href="https://github.com/artempyanykh/rdu">the GitHub</a>, but a very short summary is that:</p>
-<ol type="1">
-<li>Synchronous file IO is very fast on Linux and it’s hard to beat <code>du</code>’s performance when the disk
-cache is warm. However, walking the directory tree in parallel can be beneficial for cases when
-your files are not on the disk and need to be materialized.</li>
-<li>Performance depends heavily on the underlying file system. Therefore, there’s no “one size fits
-all” solution. To build “the fastest cross-platform <code>du</code>”, you’d need to tune and benchmark the
-implementation for each file system separately.</li>
-</ol>
+<style>
+.rdu-loop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.6rem; align-items: stretch; }
+.rdu-loop .queue { border: 0.1rem solid var(--ink); background: #fff; padding: 1rem 1.2rem; }
+.rdu-loop .queue b { display: block; font-family: "Source Code Pro", ui-monospace, Menlo, monospace; font-size: 1.4rem; }
+.rdu-loop .queue small { display: block; margin-bottom: 0.6rem; }
+.rdu-loop .queue ul { margin: 0; padding-left: 1.8rem; }
+.rdu-loop .queue li { margin: 0.3rem 0; }
+.rdu-loop .queue em { font-style: normal; font-weight: 600; }
+.rdu-loop .to { color: var(--hl); font-weight: 600; }
+@media (max-width: 640px) {
+  .rdu-loop { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
   </section>
 
   <div class="endmark" aria-hidden="true">■</div>
@@ -109,7 +555,7 @@ implementation for each file system separately.</li>
   <div class="post-nav-newer">
     
     <span class="post-nav-label">Newer &rarr;</span>
-    <a href="../posts/2022-09-12-writing-compiler-series.html">Writing a compiler in F# (video series)</a>
+    <a href="../posts/2021-12-28-fang-1-term-reduction.html">Writing a compiler in F#, part 1: term reduction by substitution</a>
     
   </div>
 </nav>

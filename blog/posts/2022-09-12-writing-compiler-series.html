@@ -72,12 +72,13 @@ of the untyped λ-calculus. Each video demostrates a complete implementation of 
 the compiler: from the <em>abstract syntax tree</em> to different <em>evaluation</em> strategies, to the
 <em>bytecode</em> and the <em>virtual machine</em>.</p>
 <!--more-->
-<p>Each video has very detailed timestamps, so feel free to skip to the part that you may be interested
+<p>Each part also has a written companion post, linked below. Each video has very detailed timestamps, so feel free to skip to the part that you may be interested
 in the most. The source code of the compiler is available <a href="https://github.com/artempyanykh/Fang">on the GitHub</a>.</p>
 <h2 id="part-1.-ast-term-reduction-via-substituion">Part 1. AST, term reduction via substituion</h2>
 <p>In this video we define the language’s AST and implement a tree-walking interpreter that does term
 reduction by substitution. We also explore ways to encode recursion via a fixpoint combinator as
 well as lazy and eager evaluation strategies.</p>
+<p>Prefer reading? <a href="../posts/2021-12-28-fang-1-term-reduction.html">The written version of this part</a> has the code, the reasoning, and figures you can step through.</p>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/qRHJ4qcFbNE" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -87,6 +88,7 @@ well as lazy and eager evaluation strategies.</p>
 closures instead of explicit term substitution. Furthermore, we add support for recursive
 let-bindings which allow direct encoding of recursive functions without the use of the fix-point
 operator.</p>
+<p>Prefer reading? <a href="../posts/2022-01-10-fang-2-environments-closures.html">The written version of this part</a> has the code, the reasoning, and figures you can step through.</p>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/STzgckXYpjw" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -97,12 +99,14 @@ the bytecode compilation is more involved, so the actual implementation is split
 videos.</p>
 <p>In this video we’ll lay the groundwork: define types and basic components required to generate and
 execute Fang bytecode.</p>
+<p>Prefer reading? <a href="../posts/2022-05-09-fang-3-bytecode-basics.html">The written version of this part</a> has the code, the reasoning, and figures you can step through.</p>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/ZID0IJiOJdE" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
 </div>
 <h2 id="part-4.-bytecode-and-let-bindings">Part 4. Bytecode and let-bindings</h2>
 <p>In this video we’ll extend the Fang compiler by adding support for let-bound variables to the codegen and the VM.</p>
+<p>Prefer reading? <a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">The written version of this part</a> has the code, the reasoning, and figures you can step through.</p>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/cjv4Qrf2rsA" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -111,6 +115,7 @@ execute Fang bytecode.</p>
 <p>In this video we complete the bytecode compiler for Fang by adding support for lambdas, closures,
 function application, and conditionals. This is the most interesting and the most complicated part
 of the bytecode compiler.</p>
+<p>Prefer reading? <a href="../posts/2022-09-12-fang-5-bytecode-finale.html">The written version of this part</a> has the code, the reasoning, and figures you can step through.</p>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/5mvQOScXDl0" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -124,7 +129,7 @@ of the bytecode compiler.</p>
   <div class="post-nav-older">
     
     <span class="post-nav-label">&larr; Older</span>
-    <a href="../posts/2021-04-12-du-it-in-rust.html">du it in Rust: async, tokio, streams, and surprises about perf</a>
+    <a href="../posts/2022-09-12-fang-5-bytecode-finale.html">Writing a compiler in F#, part 5: bytecode finale</a>
     
   </div>
   <div class="post-nav-newer">

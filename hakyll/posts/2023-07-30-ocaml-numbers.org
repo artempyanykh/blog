@@ -59,39 +59,19 @@ How complicated can numbers really be? In OCaml, turns out, quite a bit: sometim
 </style>
 #+END_EXPORT
 
-In this video I do a deeper dive into how numbers are implemented in OCaml looking both at the
-runtime's source code and the generated assembly to support the findings. I also run a number of
-benchmarks to get a better feel for the overhead the comes from using a universal representation of
-values in OCaml.
+This post is the written version of [[#the-video][a video]] in which I take OCaml's two most basic
+kinds of numbers, integers and floats, and follow them down to the metal: through the runtime's
+source code, into the generated assembly, and finally into a set of benchmarks against C. The goal
+is to get a feel for the overhead that comes from OCaml's uniform representation of values.
 
-#+BEGIN_EXPORT html
-<div class="video-container">
-<iframe class="video" src="https://www.youtube.com/embed/EblI_VXaeIk" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
-#+END_EXPORT
+If you don't know much about how values are represented in OCaml, the chapter
+[[https://dev.realworldocaml.org/runtime-memory-layout.html][Memory Representation of Values]] of
+/Real World OCaml/ is excellent. It covers not only numbers but also records, variants and the
+rest. Here I stay with numbers and go a bit further down.
 
-The text below severaly lacks prose and for now can be considered an appendix for the video. I hope
-to get back to it and re-work as a proper post at some point.
+* One word for everything
 
-* Appendix
-** Setup
-
-#+begin_src bash :results verbatim :exports both
-  uname -ro
-  lscpu | grep 'Model name'
-  cc --version | head -n1
-#+end_src
-
-#+RESULTS:
-#+begin_example
-: 6.4.6-100.fc37.x86_64 GNU/Linux
-: Model name:                      AMD Ryzen 5 3600 6-Core Processor
-: cc (GCC) 12.3.1 20230508 (Red Hat 12.3.1-1)
-#+end_example
-
-** Integers
-
-*** Memory representation
+Let's start with something simple.
 
 #+begin_src ocaml :exports both
   let x = 42 ;;
@@ -100,6 +80,9 @@ to get back to it and re-work as a proper post at some point.
 
 #+RESULTS:
 : val x : int
+
+The ~Obj~ module can tell us more about a value than its type. Let's ask three questions: is the
+value a block, how many words are reachable from it, and what is its tag?
 
 #+begin_src ocaml :exports both
   let x = 42 in
@@ -110,6 +93,9 @@ to get back to it and re-work as a proper post at some point.
 #+RESULTS:
 : (false, 0, 1000)
 
+So ~42~ is not a block, nothing is reachable from it, and its tag is 1000. OCaml has several types
+of integers, though. Here is the same number as an ~Int64.t~:
+
 #+begin_src ocaml :exports both
   let i64 = Int64.of_int 42 in
   let i64r = Obj.repr i64 in
@@ -118,6 +104,114 @@ to get back to it and re-work as a proper post at some point.
 
 #+RESULTS:
 : (true, 3, 255)
+
+This one /is/ a block, three words are reachable from it, and its tag is 255. To make sense of
+these answers we need the runtime's source. The entry point into the world of OCaml values is the
+header ~runtime/caml/mlvalues.h~ (all excerpts are from OCaml 4.14.1). The gist of it is that
+every OCaml value is one machine word, 8 bytes on a 64-bit architecture:
+
+#+begin_src c
+  typedef intnat value;
+#+end_src
+
+That word is one of two things. It is either a pointer to a block on the heap, which has a header
+followed by some fields, or it is "just a number". The lowest bit tells the two apart:
+
+#+begin_src c
+  /* Longs vs blocks. */
+  #define Is_long(x)   (((x) & 1) != 0)
+  #define Is_block(x)  (((x) & 1) == 0)
+#+end_src
+
+If the lowest bit is 1, the word is an integer. If it is 0, the word is a pointer. This has a
+consequence: on a 64-bit machine only 63 bits of an ~int~ carry its value. The integer ~0~ is
+stored as binary ~1~, the integer ~1~ as binary ~11~, the integer ~2~ as binary ~101~, and in
+general the integer /n/ is stored as the machine number 2/n/ + 1.
+
+** Where does tag 1000 come from?
+
+A block starts with a header word:
+
+#+begin_src c
+  /* For 64-bit architectures:
+
+       +--------+-------+-----+
+       | wosize | color | tag |
+       +--------+-------+-----+
+  bits  63    10 9     8 7   0
+  */
+#+end_src
+
+It holds the size of the block in words, a colour for the garbage collector, and a tag. The tag is
+8 bits wide, so it is a number between 0 and 255. But ~Obj.tag~ told us that the tag of ~42~ is
+1000, which does not fit in 8 bits.
+
+It does not have to, because an ~int~ is not a block and has no header. The number comes from the
+implementation of ~Obj.tag~ in ~runtime/obj.c~, which checks the lowest bit and makes a tag up:
+
+#+begin_src c
+  CAMLprim value caml_obj_tag(value arg)
+  {
+    if (Is_long (arg)){
+      return Val_int (1000);   /* int_tag */
+    }else if ((long) arg & (sizeof (value) - 1)){
+      return Val_int (1002);   /* unaligned_tag */
+    }else if (Is_in_value_area (arg)){
+      return Val_int(Tag_val(arg));
+    }else{
+      return Val_int (1001);   /* out_of_heap_tag */
+    }
+  }
+#+end_src
+
+** Why is an Int64 three words?
+
+Back in ~mlvalues.h~, a search for ~Int64~ finds this:
+
+#+begin_src c
+  /* Custom blocks.  They contain a pointer to a "method suite"
+     of functions (for finalization, comparison, hashing, etc)
+     followed by raw data.  The contents of custom blocks is not traced by
+     the GC; therefore, they must not contain any [value].
+     See [custom.h] for operations on method suites. */
+  #define Custom_tag 255
+  #define Data_custom_val(v) ((void *) &Field((v), 1))
+
+  /* Int32.t, Int64.t and Nativeint.t are represented as custom blocks. */
+  #define Int64_val(v) (*((int64_t *) Data_custom_val(v)))
+#+end_src
+
+An ~Int64.t~ is a /custom block/. Its tag is 255, which matches what ~Obj~ reported. And the
+comment explains the size: a header, then a pointer to a suite of operations, then the raw data.
+That is three words to hold one 64-bit number.
+
+The suite of operations is a structure of function pointers, defined in ~runtime/caml/custom.h~:
+
+#+begin_src c
+  struct custom_operations {
+    char const *identifier;
+    void (*finalize)(value v);
+    int (*compare)(value v1, value v2);
+    intnat (*hash)(value v);
+    /* ... serialize, deserialize, compare_ext, fixed_length */
+  };
+#+end_src
+
+For ~Int64.t~ the comparison is the regular comparison of two 64-bit integers, once they have
+been dug out of their blocks (~runtime/ints.c~):
+
+#+begin_src c
+  static int int64_cmp(value v1, value v2)
+  {
+    int64_t i1 = Int64_val(v1);
+    int64_t i2 = Int64_val(v2);
+    return (i1 > i2) - (i1 < i2);
+  }
+#+end_src
+
+~Int64_val~, shown above, takes the address of field 1 of the block (field 0 is the pointer to
+the operations), casts it to a pointer to ~int64_t~ and dereferences it. Exactly what we would
+expect.
 
 #+BEGIN_EXPORT html
 <figure class="fig fig-wide" id="ocaml-layout">
@@ -132,7 +226,9 @@ to get back to it and re-work as a proper post at some point.
 </figure>
 #+END_EXPORT
 
-*** Peaking into assembly
+* Why 1 turns up as 2 in the assembly
+
+Switching gears, let's look at some assembly, starting with the simplest function there is.
 
 #+begin_src ocaml :noeval :tangle plus_one.ml
   let plus_one x = x + 1
@@ -158,6 +254,10 @@ camlPlus_one__entry:
 .L101:
 #+end_example
 
+The argument arrives in ~rax~, and the function adds /two/ to it. Why two? The source says ~1~,
+and ~1~ is stored as binary ~11~, which is three. So the constant is neither the number we wrote
+nor its encoding. A function with two arguments sheds some light:
+
 #+begin_src ocaml :noeval :tangle plus.ml
   let plus x y = x + y
 #+end_src
@@ -182,6 +282,13 @@ camlPlus__entry:
 .L101:
 #+end_example
 
+~leaq~ is "load effective address", used here as a compact way to do arithmetic: it takes ~rax~,
+the first argument, adds ~rbx~, the second argument, and subtracts one. The reason is the tag bit.
+Each operand carries its own tag bit, and the result needs exactly one. If we add the two machine
+words as they are, we get (2/x/ + 1) + (2/y/ + 1) = 2(/x/ + /y/) + 2, which has one tag bit too
+many, so we subtract one. For ~x + 1~ the same thing happens at compile time: the encoded
+constant is 3, minus the extra tag bit is 2.
+
 #+BEGIN_EXPORT html
 <figure class="fig fig-wide" id="ocaml-tagged" hidden>
 <div class="fig-body"></div>
@@ -189,7 +296,14 @@ camlPlus__entry:
 </figure>
 #+END_EXPORT
 
-*** Performance of addition
+For comparison, the same two functions in C compile to ~lea~ instructions as well. C's ~x + 1~ is
+a "load effective address" of the first argument plus one, returned in ~rax~. That is not much
+different from adding two.
+
+* What does the tag bit cost?
+
+If the instructions are about the same, the running time should be too. Here are two programs,
+one in OCaml and one in C, that add one in a loop many, many times:
 
 #+begin_src ocaml :noeval :tangle intadd.ml
   let () =
@@ -216,6 +330,9 @@ camlPlus__entry:
   }
 #+end_src
 
+When I compiled the C version with ~-O1~, the two programs ran in about the same time, so there
+is not much difference in the amount of work done. The fun part comes with ~-O2~:
+
 #+begin_src bash :results output :exports both
   echo "OCaml:"
   opam exec --switch=4.14.1 -- ocamlopt -O2 intadd.ml -o intadd
@@ -234,53 +351,32 @@ camlPlus__entry:
 : 0.00user 0.00system 0:00.00elapsed 80%CPU (0avgtext+0avgdata 1152maxresident)k
 : 0inputs+0outputs (0major+65minor)pagefaults 0swaps
 
-*** Performance of multiplication
+The C program now runs in zero seconds. Is it really that fast? No. Looking at the generated
+assembly shows that with ~-O2~ there is no loop left at all: the compiler worked out the answer
+and removed it. With ~-O1~ the loop is there. The lesson is to check your assembly before you run
+benchmarks and draw conclusions from the running times.
 
-#+begin_src ocaml :tangle intmul.ml :noeval
-  let () =
-    let niter = int_of_string Sys.argv.(1) in
-    let x = ref 1 in
-    for i = 0 to niter do
-      x := !x * 86
-    done;
-    exit !x
-#+end_src
+** Multiplication
 
-#+begin_src c :tangle cintmul.c :noeval
-  #include <stdlib.h>
+The next pair of programs multiplies by 86 in a loop. (The sources of this and of the remaining
+benchmarks are in the [[#appendix-benchmark-programs][appendix]].) The constant is chosen
+carefully, so that both compilers emit a real multiplication instruction. With a "nicer" constant
+GCC might produce a bunch of additions and shifts instead.
 
-  int main(int argc, char* argv[]) {
-    long niter = atol(argv[1]);
+This time C is a little faster: 0.71 seconds against 0.96 for a billion iterations. The C loop is
+basically one instruction, a multiplication by 86, plus the loop counter. The OCaml loop does
+more. Multiplying two tagged words does not give a correctly tagged product, so the code has to
+adjust: for a constant, it multiplies the tagged word by 86 and then subtracts 85, because
+(2/x/ + 1) × 86 − 85 = 2(86/x/) + 1. So multiplication on OCaml's encoded integers is a bit more
+expensive than on naked integers in C.
 
-    long x = 1;
-    for (long i = 0; i < niter; i++) {
-      x = x * 86;
-    }
+There is another fun detail here. In the C assembly at ~-O2~ the constant is not 86 but 7396,
+which is 86 × 86: the compiler unrolled the loop to do two iterations at once. It makes no real
+difference to the running time, though.
 
-    return x;
-  }
-#+end_src
+* Floats are boxed
 
-#+begin_src bash :results verbatim :exports both
-  echo "OCaml:"
-  opam exec --switch=4.14.1 -- ocamlopt -O2 intmul.ml -o intmul
-  /bin/time ./intmul 1000000000 2>&1
-  echo "C:"
-  cc -O2 cintmul.c -o cintmul
-  /bin/time ./cintmul 1000000000 2>&1
-#+end_src
-
-#+RESULTS:
-: OCaml:
-: 0.96user 0.00system 0:00.96elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
-: 0inputs+0outputs (0major+104minor)pagefaults 0swaps
-: C:
-: 0.71user 0.00system 0:00.71elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
-: 0inputs+0outputs (0major+63minor)pagefaults 0swaps
-
-** Floats
-
-*** Memory representation
+Now the same set of experiments with floats. First, the three questions:
 
 #+begin_src ocaml :exports both
   let v = 0. in
@@ -291,96 +387,29 @@ camlPlus__entry:
 #+RESULTS:
 : (true, 2, 253)
 
-*** Performance of direct addition
+A ~float~ is a block. Two words are reachable from it, not three as with ~Int64.t~, and its tag
+is 253. So it is not a custom block; it is a special kind of block just for floats, and
+~mlvalues.h~ confirms it:
 
-#+begin_src ocaml :tangle floatadd.ml :noeval
-  let () =
-    let niter = int_of_string Sys.argv.(1) in
-    let x = ref 0. in
-    for i = 0 to niter do
-      x := !x +. 86.
-    done;
-    exit (Int.of_float !x)
+#+begin_src c
+  /* Floating-point numbers. */
+  #define Double_tag 253
 #+end_src
 
-#+begin_src c :tangle cfloatadd.c :noeval
-  #include <stdlib.h>
+The runtime knows that the data in such a block is a double, so there is no need for a suite of
+operations, and that saves a word. The indirection remains, though: a ~float~ value is a pointer
+to a header followed by the actual number.
 
-  int main(int argc, char* argv[]) {
-    long niter = atol(argv[1]);
+One would expect that indirection to cost something. Yet in a plain loop, like the ones we had
+for integers, it costs nothing. Float addition takes 0.73 seconds in OCaml and 0.72 in C; float
+multiplication takes 0.72 and 0.71. Unlike with integers, there is no gap even for
+multiplication. The assembly explains why: both compilers produce the same floating-point
+instruction inside a tight loop. The OCaml compiler sees that the same value is used over and
+over within one function, keeps it unboxed in a register, and does not box it on every
+iteration.
 
-    double x = 0;
-    for (long i = 0; i < niter; i++) {
-      x = x + 86.;
-    }
-
-    return (int)x;
-  }
-#+end_src
-
-#+begin_src bash :results output :exports both
-  echo "OCaml:"
-  opam exec --switch=4.14.1 -- ocamlopt -O2 floatadd.ml -o floatadd
-  /bin/time ./floatadd 1000000000 2>&1
-  echo "C:"
-  cc -O2 cfloatadd.c -o cfloatadd
-  /bin/time ./cfloatadd 1000000000 2>&1
-#+end_src
-
-#+RESULTS:
-: OCaml:
-: Command exited with non-zero status 86
-: 0.73user 0.00system 0:00.73elapsed 99%CPU (0avgtext+0avgdata 1792maxresident)k
-: 0inputs+0outputs (0major+105minor)pagefaults 0swaps
-: C:
-: 0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
-: 0inputs+0outputs (0major+64minor)pagefaults 0swaps
-
-*** Performance of direct multiplication
-
-#+begin_src ocaml :tangle floatmul.ml :noeval
-  let () =
-    let niter = int_of_string Sys.argv.(1) in
-    let x = ref 1. in
-    for i = 0 to niter do
-      x := !x *. 86.
-    done;
-    exit (Int.of_float !x)
-#+end_src
-
-#+begin_src c :tangle cfloatmul.c :noeval
-  #include <stdlib.h>
-
-  int main(int argc, char* argv[]) {
-    long niter = atol(argv[1]);
-
-    double x = 1;
-    for (long i = 0; i < niter; i++) {
-      x = x * 86.;
-    }
-
-    return (int)x;
-  }
-#+end_src
-
-#+begin_src bash :results verbatim :exports both
-  echo "OCaml:"
-  opam exec --switch=4.14.1 -- ocamlopt -O2 floatmul.ml -o floatmul
-  /bin/time ./floatmul 1000000000 2>&1
-  echo "C:"
-  cc -O1 cfloatmul.c -o cfloatmul
-  /bin/time ./cfloatmul 1000000000 2>&1
-#+end_src
-
-#+RESULTS:
-: OCaml:
-: 0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
-: 0inputs+0outputs (0major+105minor)pagefaults 0swaps
-: C:
-: 0.71user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
-: 0inputs+0outputs (0major+65minor)pagefaults 0swaps
-
-*** Performance of indirect addition
+It cannot do that across a function call. Let's move the operation into a function that the
+compiler is forbidden to inline, in both languages:
 
 #+begin_src ocaml :tangle floataddf.ml :noeval
   let [@inline never] plusf x = x +. 86.
@@ -431,7 +460,231 @@ camlPlus__entry:
 : 1.22user 0.00system 0:01.22elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
 : 0inputs+0outputs (0major+66minor)pagefaults 0swaps
 
-*** Performance of indirect multiplication
+The function call costs something in C too: 1.22 seconds, up from 0.72. But the OCaml version now
+takes 4.87 seconds, four times as long as C. A function has to receive and return ordinary OCaml
+values, so on every iteration the argument is unboxed, the addition is done, and the result is
+put into a freshly allocated box. Multiplication through a call behaves the same way: 0.48
+seconds against 0.12 for a hundred million iterations.
+
+Besides time, boxing takes memory: one word for the pointer and two more on the heap where one
+word would do. That is a bit of a bummer if you need to do a lot of floating-point work on values
+that are not inside an array.
+
+* Int64 again
+
+To finish, let's go back to ~Int64.t~ and compare it with a naked ~long~ in C, with the same
+setup: an addition inside a function that cannot be inlined. For a hundred million iterations
+OCaml takes 0.37 seconds and C takes 0.12, so it is about three times slower. Compare that with
+plain ~int~, where addition performed pretty much the same as in C. The difference is all boxing,
+unboxing and memory indirection.
+
+So unless you really need that extra bit, ~int~ is the way to go.
+
+* Timings side by side
+
+#+BEGIN_EXPORT html
+<figure class="fig fig-wide" id="ocaml-timings">
+<div class="fig-body">
+<div class="tlegend"><span><i class="k-ocaml"></i>OCaml</span><span><i class="k-c"></i>C</span><small>nanoseconds per iteration, lower is better</small></div>
+<div class="tchart">
+<div class="trow"><span class="tname">int addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:4.9%"></i><em>0.24</em></span><span class="tbar k-c"><i style="width:0.4%"></i><em>≈0</em></span></span></div>
+<div class="trow"><span class="tname">int multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:19.7%"></i><em>0.96</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
+<div class="trow"><span class="tname">float addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:15.0%"></i><em>0.73</em></span><span class="tbar k-c"><i style="width:14.8%"></i><em>0.72</em></span></span></div>
+<div class="trow"><span class="tname">float multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:14.8%"></i><em>0.72</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
+<div class="trow"><span class="tname">float addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:100.0%"></i><em>4.87</em></span><span class="tbar k-c"><i style="width:25.1%"></i><em>1.22</em></span></span></div>
+<div class="trow"><span class="tname">float multiplication<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:98.6%"></i><em>4.8</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
+<div class="trow"><span class="tname">Int64 addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:76.0%"></i><em>3.7</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
+</div>
+</div>
+<figcaption>All the timings above, as user time divided by the number of iterations. In the plain loops OCaml is close to C, except for integer addition, where the C compiler removes the loop altogether. Once the value has to cross a function call, a boxed <code>float</code> or <code>Int64.t</code> costs about four times as much as in C.</figcaption>
+</figure>
+#+END_EXPORT
+
+* Summing up
+
+Numbers in OCaml are kind of funny:
+
+- An ~int~ has 63 bits, not 64. The lowest bit of its machine word is always 1, and the
+  arithmetic you see in the assembly is not quite the arithmetic you wrote.
+- A ~float~ and an ~Int64.t~ are boxed. They take more memory and have worse locality.
+
+The boxing is probably not something that will harm you, unless you need to do heavy numerics. In
+that case binding to an existing C library is the way to go.
+
+This is also a good demonstration of a trade-off. The uniform representation of values has many
+benefits; for one, it makes polymorphic functions simple to implement. But it has limitations
+too. That is why the effort to bring unboxed types to OCaml is so exciting: it would be gorgeous
+to write these sorts of algorithms natively in OCaml, without having to resort to C.
+
+* The video
+  :PROPERTIES:
+  :CUSTOM_ID: the-video
+  :END:
+
+#+BEGIN_EXPORT html
+<div class="video-container">
+<iframe class="video" src="https://www.youtube.com/embed/EblI_VXaeIk" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+</div>
+#+END_EXPORT
+
+* Appendix: benchmark programs
+  :PROPERTIES:
+  :CUSTOM_ID: appendix-benchmark-programs
+  :END:
+
+All the timings in this post come from the programs and commands below, and from the two listed
+in the text. Note that the last two benchmarks run a hundred million iterations and the others
+run a billion.
+
+** Setup
+
+#+begin_src bash :results verbatim :exports both
+  uname -ro
+  lscpu | grep 'Model name'
+  cc --version | head -n1
+#+end_src
+
+#+RESULTS:
+#+begin_example
+: 6.4.6-100.fc37.x86_64 GNU/Linux
+: Model name:                      AMD Ryzen 5 3600 6-Core Processor
+: cc (GCC) 12.3.1 20230508 (Red Hat 12.3.1-1)
+#+end_example
+
+** Integer multiplication
+
+#+begin_src ocaml :tangle intmul.ml :noeval
+  let () =
+    let niter = int_of_string Sys.argv.(1) in
+    let x = ref 1 in
+    for i = 0 to niter do
+      x := !x * 86
+    done;
+    exit !x
+#+end_src
+
+#+begin_src c :tangle cintmul.c :noeval
+  #include <stdlib.h>
+
+  int main(int argc, char* argv[]) {
+    long niter = atol(argv[1]);
+
+    long x = 1;
+    for (long i = 0; i < niter; i++) {
+      x = x * 86;
+    }
+
+    return x;
+  }
+#+end_src
+
+#+begin_src bash :results verbatim :exports both
+  echo "OCaml:"
+  opam exec --switch=4.14.1 -- ocamlopt -O2 intmul.ml -o intmul
+  /bin/time ./intmul 1000000000 2>&1
+  echo "C:"
+  cc -O2 cintmul.c -o cintmul
+  /bin/time ./cintmul 1000000000 2>&1
+#+end_src
+
+#+RESULTS:
+: OCaml:
+: 0.96user 0.00system 0:00.96elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
+: 0inputs+0outputs (0major+104minor)pagefaults 0swaps
+: C:
+: 0.71user 0.00system 0:00.71elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
+: 0inputs+0outputs (0major+63minor)pagefaults 0swaps
+
+** Float addition
+
+#+begin_src ocaml :tangle floatadd.ml :noeval
+  let () =
+    let niter = int_of_string Sys.argv.(1) in
+    let x = ref 0. in
+    for i = 0 to niter do
+      x := !x +. 86.
+    done;
+    exit (Int.of_float !x)
+#+end_src
+
+#+begin_src c :tangle cfloatadd.c :noeval
+  #include <stdlib.h>
+
+  int main(int argc, char* argv[]) {
+    long niter = atol(argv[1]);
+
+    double x = 0;
+    for (long i = 0; i < niter; i++) {
+      x = x + 86.;
+    }
+
+    return (int)x;
+  }
+#+end_src
+
+#+begin_src bash :results output :exports both
+  echo "OCaml:"
+  opam exec --switch=4.14.1 -- ocamlopt -O2 floatadd.ml -o floatadd
+  /bin/time ./floatadd 1000000000 2>&1
+  echo "C:"
+  cc -O2 cfloatadd.c -o cfloatadd
+  /bin/time ./cfloatadd 1000000000 2>&1
+#+end_src
+
+#+RESULTS:
+: OCaml:
+: Command exited with non-zero status 86
+: 0.73user 0.00system 0:00.73elapsed 99%CPU (0avgtext+0avgdata 1792maxresident)k
+: 0inputs+0outputs (0major+105minor)pagefaults 0swaps
+: C:
+: 0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
+: 0inputs+0outputs (0major+64minor)pagefaults 0swaps
+
+** Float multiplication
+
+#+begin_src ocaml :tangle floatmul.ml :noeval
+  let () =
+    let niter = int_of_string Sys.argv.(1) in
+    let x = ref 1. in
+    for i = 0 to niter do
+      x := !x *. 86.
+    done;
+    exit (Int.of_float !x)
+#+end_src
+
+#+begin_src c :tangle cfloatmul.c :noeval
+  #include <stdlib.h>
+
+  int main(int argc, char* argv[]) {
+    long niter = atol(argv[1]);
+
+    double x = 1;
+    for (long i = 0; i < niter; i++) {
+      x = x * 86.;
+    }
+
+    return (int)x;
+  }
+#+end_src
+
+#+begin_src bash :results verbatim :exports both
+  echo "OCaml:"
+  opam exec --switch=4.14.1 -- ocamlopt -O2 floatmul.ml -o floatmul
+  /bin/time ./floatmul 1000000000 2>&1
+  echo "C:"
+  cc -O1 cfloatmul.c -o cfloatmul
+  /bin/time ./cfloatmul 1000000000 2>&1
+#+end_src
+
+#+RESULTS:
+: OCaml:
+: 0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
+: 0inputs+0outputs (0major+105minor)pagefaults 0swaps
+: C:
+: 0.71user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
+: 0inputs+0outputs (0major+65minor)pagefaults 0swaps
+
+** Float multiplication through a call
 
 #+begin_src ocaml :tangle floatmulf.ml :noeval
   let [@inline never] mulf x = x *. 86.
@@ -481,7 +734,7 @@ camlPlus__entry:
 : 0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 1024maxresident)k
 : 0inputs+0outputs (0major+61minor)pagefaults 0swaps
 
-** Integers again, ~Int64.t~
+** Int64 addition through a call
 
 #+begin_src ocaml :tangle int64add.ml :noeval
   let [@inline never] plus64 x = Int64.add x 86L
@@ -531,23 +784,3 @@ camlPlus__entry:
 : C:
 : 0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 896maxresident)k
 : 0inputs+0outputs (0major+60minor)pagefaults 0swaps
-
-** Timings side by side
-
-#+BEGIN_EXPORT html
-<figure class="fig fig-wide" id="ocaml-timings">
-<div class="fig-body">
-<div class="tlegend"><span><i class="k-ocaml"></i>OCaml</span><span><i class="k-c"></i>C</span><small>nanoseconds per iteration, lower is better</small></div>
-<div class="tchart">
-<div class="trow"><span class="tname">int addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:4.9%"></i><em>0.24</em></span><span class="tbar k-c"><i style="width:0.4%"></i><em>≈0</em></span></span></div>
-<div class="trow"><span class="tname">int multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:19.7%"></i><em>0.96</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
-<div class="trow"><span class="tname">float addition<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:15.0%"></i><em>0.73</em></span><span class="tbar k-c"><i style="width:14.8%"></i><em>0.72</em></span></span></div>
-<div class="trow"><span class="tname">float multiplication<small>loop</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:14.8%"></i><em>0.72</em></span><span class="tbar k-c"><i style="width:14.6%"></i><em>0.71</em></span></span></div>
-<div class="trow"><span class="tname">float addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:100.0%"></i><em>4.87</em></span><span class="tbar k-c"><i style="width:25.1%"></i><em>1.22</em></span></span></div>
-<div class="trow"><span class="tname">float multiplication<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:98.6%"></i><em>4.8</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
-<div class="trow"><span class="tname">Int64 addition<small>through a call</small></span><span class="tbars"><span class="tbar k-ocaml"><i style="width:76.0%"></i><em>3.7</em></span><span class="tbar k-c"><i style="width:24.6%"></i><em>1.2</em></span></span></div>
-</div>
-</div>
-<figcaption>All the timings above, as user time divided by the number of iterations. In the plain loops OCaml is close to C, except for integer addition, where the C compiler removes the loop altogether. Once the value has to cross a function call, a boxed <code>float</code> or <code>Int64.t</code> costs about four times as much as in C.</figcaption>
-</figure>
-#+END_EXPORT

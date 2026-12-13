@@ -61,7 +61,7 @@
     <h1 class="headline">Runtime representation of numbers in OCaml</h1>
     <div class="dateline">
       <time datetime="2023-07-30">July 30, 2023</time>
-      <span class="sep">&middot;</span> 7 min read
+      <span class="sep">&middot;</span> 16 min read
     </div>
   </header>
 
@@ -118,41 +118,108 @@
 }
 </style>
 
-<p>In this video I do a deeper dive into how numbers are implemented in OCaml looking both at the
-runtime’s source code and the generated assembly to support the findings. I also run a number of
-benchmarks to get a better feel for the overhead the comes from using a universal representation of
-values in OCaml.</p>
-<div class="video-container">
-<iframe class="video" src="https://www.youtube.com/embed/EblI_VXaeIk" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
-</div>
-
-<p>The text below severaly lacks prose and for now can be considered an appendix for the video. I hope
-to get back to it and re-work as a proper post at some point.</p>
-<h1 id="appendix">Appendix</h1>
-<h2 id="setup">Setup</h2>
-<div class="sourceCode" id="cb1" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="fu">uname</span> <span class="at">-ro</span></span>
-<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ex">lscpu</span> <span class="kw">|</span> <span class="fu">grep</span> <span class="st">'Model name'</span></span>
-<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">--version</span> <span class="kw">|</span> <span class="fu">head</span> <span class="at">-n1</span></span></code></pre></div>
-<pre class="example"><code>: 6.4.6-100.fc37.x86_64 GNU/Linux
-: Model name:                      AMD Ryzen 5 3600 6-Core Processor
-: cc (GCC) 12.3.1 20230508 (Red Hat 12.3.1-1)
-</code></pre>
-<h2 id="integers">Integers</h2>
-<h3 id="memory-representation">Memory representation</h3>
-<div class="sourceCode" id="cb3" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x = <span class="dv">42</span> ;;</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="ot">#show x</span></span></code></pre></div>
+<p>This post is the written version of <a href="#the-video">a video</a> in which I take OCaml’s two most basic
+kinds of numbers, integers and floats, and follow them down to the metal: through the runtime’s
+source code, into the generated assembly, and finally into a set of benchmarks against C. The goal
+is to get a feel for the overhead that comes from OCaml’s uniform representation of values.</p>
+<p>If you don’t know much about how values are represented in OCaml, the chapter
+<a href="https://dev.realworldocaml.org/runtime-memory-layout.html">Memory Representation of Values</a> of
+<em>Real World OCaml</em> is excellent. It covers not only numbers but also records, variants and the
+rest. Here I stay with numbers and go a bit further down.</p>
+<h1 id="one-word-for-everything">One word for everything</h1>
+<p>Let’s start with something simple.</p>
+<div class="sourceCode" id="cb1" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x = <span class="dv">42</span> ;;</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="ot">#show x</span></span></code></pre></div>
 <pre class="example"><code>val x : int
 </code></pre>
-<div class="sourceCode" id="cb5" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x = <span class="dv">42</span> <span class="kw">in</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> xr = Obj.repr x <span class="kw">in</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block xr, Obj.reachable_words xr, Obj.tag xr</span></code></pre></div>
+<p>The <code>Obj</code> module can tell us more about a value than its type. Let’s ask three questions: is the
+value a block, how many words are reachable from it, and what is its tag?</p>
+<div class="sourceCode" id="cb3" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> x = <span class="dv">42</span> <span class="kw">in</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> xr = Obj.repr x <span class="kw">in</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block xr, Obj.reachable_words xr, Obj.tag xr</span></code></pre></div>
 <pre class="example"><code>(false, 0, 1000)
 </code></pre>
-<div class="sourceCode" id="cb7" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> i64 = <span class="dt">Int64</span>.of_int <span class="dv">42</span> <span class="kw">in</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> i64r = Obj.repr i64 <span class="kw">in</span></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block i64r, Obj.reachable_words i64r, Obj.tag i64r</span></code></pre></div>
+<p>So <code>42</code> is not a block, nothing is reachable from it, and its tag is 1000. OCaml has several types
+of integers, though. Here is the same number as an <code>Int64.t</code>:</p>
+<div class="sourceCode" id="cb5" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> i64 = <span class="dt">Int64</span>.of_int <span class="dv">42</span> <span class="kw">in</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> i64r = Obj.repr i64 <span class="kw">in</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block i64r, Obj.reachable_words i64r, Obj.tag i64r</span></code></pre></div>
 <pre class="example"><code>(true, 3, 255)
 </code></pre>
+<p>This one <em>is</em> a block, three words are reachable from it, and its tag is 255. To make sense of
+these answers we need the runtime’s source. The entry point into the world of OCaml values is the
+header <code>runtime/caml/mlvalues.h</code> (all excerpts are from OCaml 4.14.1). The gist of it is that
+every OCaml value is one machine word, 8 bytes on a 64-bit architecture:</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">typedef</span> intnat value<span class="op">;</span></span></code></pre></div>
+<p>That word is one of two things. It is either a pointer to a block on the heap, which has a header
+followed by some fields, or it is “just a number”. The lowest bit tells the two apart:</p>
+<div class="sourceCode" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* Longs vs blocks. */</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Is_long</span><span class="op">(</span><span class="pp">x</span><span class="op">)</span><span class="pp">   </span><span class="op">(((</span><span class="pp">x</span><span class="op">)</span><span class="pp"> </span><span class="op">&amp;</span><span class="pp"> </span><span class="dv">1</span><span class="op">)</span><span class="pp"> </span><span class="op">!=</span><span class="pp"> </span><span class="dv">0</span><span class="op">)</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Is_block</span><span class="op">(</span><span class="pp">x</span><span class="op">)</span><span class="pp">  </span><span class="op">(((</span><span class="pp">x</span><span class="op">)</span><span class="pp"> </span><span class="op">&amp;</span><span class="pp"> </span><span class="dv">1</span><span class="op">)</span><span class="pp"> </span><span class="op">==</span><span class="pp"> </span><span class="dv">0</span><span class="op">)</span></span></code></pre></div>
+<p>If the lowest bit is 1, the word is an integer. If it is 0, the word is a pointer. This has a
+consequence: on a 64-bit machine only 63 bits of an <code>int</code> carry its value. The integer <code>0</code> is
+stored as binary <code>1</code>, the integer <code>1</code> as binary <code>11</code>, the integer <code>2</code> as binary <code>101</code>, and in
+general the integer <em>n</em> is stored as the machine number 2/n/ + 1.</p>
+<h2 id="where-does-tag-1000-come-from">Where does tag 1000 come from?</h2>
+<p>A block starts with a header word:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* For 64-bit architectures:</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="co">     +--------+-------+-----+</span></span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="co">     | wosize | color | tag |</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="co">     +--------+-------+-----+</span></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="co">bits  63    10 9     8 7   0</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="co">*/</span></span></code></pre></div>
+<p>It holds the size of the block in words, a colour for the garbage collector, and a tag. The tag is
+8 bits wide, so it is a number between 0 and 255. But <code>Obj.tag</code> told us that the tag of <code>42</code> is
+1000, which does not fit in 8 bits.</p>
+<p>It does not have to, because an <code>int</code> is not a block and has no header. The number comes from the
+implementation of <code>Obj.tag</code> in <code>runtime/obj.c</code>, which checks the lowest bit and makes a tag up:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>CAMLprim value caml_obj_tag<span class="op">(</span>value arg<span class="op">)</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>  <span class="cf">if</span> <span class="op">(</span>Is_long <span class="op">(</span>arg<span class="op">)){</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> Val_int <span class="op">(</span><span class="dv">1000</span><span class="op">);</span>   <span class="co">/* int_tag */</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span><span class="cf">else</span> <span class="cf">if</span> <span class="op">((</span><span class="dt">long</span><span class="op">)</span> arg <span class="op">&amp;</span> <span class="op">(</span><span class="kw">sizeof</span> <span class="op">(</span>value<span class="op">)</span> <span class="op">-</span> <span class="dv">1</span><span class="op">)){</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> Val_int <span class="op">(</span><span class="dv">1002</span><span class="op">);</span>   <span class="co">/* unaligned_tag */</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span><span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>Is_in_value_area <span class="op">(</span>arg<span class="op">)){</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> Val_int<span class="op">(</span>Tag_val<span class="op">(</span>arg<span class="op">));</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span><span class="cf">else</span><span class="op">{</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> Val_int <span class="op">(</span><span class="dv">1001</span><span class="op">);</span>   <span class="co">/* out_of_heap_tag */</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<h2 id="why-is-an-int64-three-words">Why is an Int64 three words?</h2>
+<p>Back in <code>mlvalues.h</code>, a search for <code>Int64</code> finds this:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* Custom blocks.  They contain a pointer to a &quot;method suite&quot;</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="co">   of functions (for finalization, comparison, hashing, etc)</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">   followed by raw data.  The contents of custom blocks is not traced by</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="co">   the GC; therefore, they must not contain any [value].</span></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="co">   See [custom.h] for operations on method suites. */</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Custom_tag </span><span class="dv">255</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Data_custom_val</span><span class="op">(</span><span class="pp">v</span><span class="op">)</span><span class="pp"> </span><span class="op">((</span><span class="dt">void</span><span class="pp"> </span><span class="op">*)</span><span class="pp"> </span><span class="op">&amp;</span><span class="pp">Field</span><span class="op">((</span><span class="pp">v</span><span class="op">),</span><span class="pp"> </span><span class="dv">1</span><span class="op">))</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="co">/* Int32.t, Int64.t and Nativeint.t are represented as custom blocks. */</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Int64_val</span><span class="op">(</span><span class="pp">v</span><span class="op">)</span><span class="pp"> </span><span class="op">(*((</span><span class="dt">int64_t</span><span class="pp"> </span><span class="op">*)</span><span class="pp"> Data_custom_val</span><span class="op">(</span><span class="pp">v</span><span class="op">)))</span></span></code></pre></div>
+<p>An <code>Int64.t</code> is a <em>custom block</em>. Its tag is 255, which matches what <code>Obj</code> reported. And the
+comment explains the size: a header, then a pointer to a suite of operations, then the raw data.
+That is three words to hold one 64-bit number.</p>
+<p>The suite of operations is a structure of function pointers, defined in <code>runtime/caml/custom.h</code>:</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> custom_operations <span class="op">{</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">char</span> <span class="dt">const</span> <span class="op">*</span>identifier<span class="op">;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">void</span> <span class="op">(*</span>finalize<span class="op">)(</span>value v<span class="op">);</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">int</span> <span class="op">(*</span>compare<span class="op">)(</span>value v1<span class="op">,</span> value v2<span class="op">);</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>  intnat <span class="op">(*</span>hash<span class="op">)(</span>value v<span class="op">);</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>  <span class="co">/* ... serialize, deserialize, compare_ext, fixed_length */</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div>
+<p>For <code>Int64.t</code> the comparison is the regular comparison of two 64-bit integers, once they have
+been dug out of their blocks (<code>runtime/ints.c</code>):</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="dt">static</span> <span class="dt">int</span> int64_cmp<span class="op">(</span>value v1<span class="op">,</span> value v2<span class="op">)</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="op">{</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">int64_t</span> i1 <span class="op">=</span> Int64_val<span class="op">(</span>v1<span class="op">);</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">int64_t</span> i2 <span class="op">=</span> Int64_val<span class="op">(</span>v2<span class="op">);</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span>i1 <span class="op">&gt;</span> i2<span class="op">)</span> <span class="op">-</span> <span class="op">(</span>i1 <span class="op">&lt;</span> i2<span class="op">);</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p><code>Int64_val</code>, shown above, takes the address of field 1 of the block (field 0 is the pointer to
+the operations), casts it to a pointer to <code>int64_t</code> and dereferences it. Exactly what we would
+expect.</p>
 <figure class="fig fig-wide" id="ocaml-layout">
 <div class="fig-body">
 <div class="words">
@@ -164,10 +231,11 @@ to get back to it and re-work as a proper post at some point.</p>
 <figcaption>What <code>Obj</code> reports above, drawn out. An <code>int</code> fits in the value word itself. An <code>Int64.t</code> or a <code>float</code> is a pointer to a block on the heap, counted here in reachable words.</figcaption>
 </figure>
 
-<h3 id="peaking-into-assembly">Peaking into assembly</h3>
-<div class="sourceCode" id="cb9" data-noeval="yes" data-tangle="plus_one.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> plus_one x = x + <span class="dv">1</span></span></code></pre></div>
-<div class="sourceCode" id="cb10" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-g</span> <span class="at">-O2</span> <span class="at">-S</span> <span class="at">-c</span> plus_one.ml</span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> plus_one.s <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> cfi <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> align <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> type <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> size <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-C5</span> addq</span></code></pre></div>
+<h1 id="why-1-turns-up-as-2-in-the-assembly">Why 1 turns up as 2 in the assembly</h1>
+<p>Switching gears, let’s look at some assembly, starting with the simplest function there is.</p>
+<div class="sourceCode" id="cb14" data-noeval="yes" data-tangle="plus_one.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> plus_one x = x + <span class="dv">1</span></span></code></pre></div>
+<div class="sourceCode" id="cb15" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-g</span> <span class="at">-O2</span> <span class="at">-S</span> <span class="at">-c</span> plus_one.ml</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> plus_one.s <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> cfi <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> align <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> type <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> size <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-C5</span> addq</span></code></pre></div>
 <pre class="example"><code> .file	1	&quot;plus_one.ml&quot;
  .loc	1	1	13
  .loc	1	1	17
@@ -180,9 +248,12 @@ to get back to it and re-work as a proper post at some point.</p>
 camlPlus_one__entry:
 .L101:
 </code></pre>
-<div class="sourceCode" id="cb12" data-noeval="yes" data-tangle="plus.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> plus x y = x + y</span></code></pre></div>
-<div class="sourceCode" id="cb13" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-g</span> <span class="at">-O2</span> <span class="at">-S</span> <span class="at">-c</span> plus.ml</span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> plus.s <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> cfi <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> align <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> type <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> size <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-C5</span> lea</span></code></pre></div>
+<p>The argument arrives in <code>rax</code>, and the function adds <em>two</em> to it. Why two? The source says <code>1</code>,
+and <code>1</code> is stored as binary <code>11</code>, which is three. So the constant is neither the number we wrote
+nor its encoding. A function with two arguments sheds some light:</p>
+<div class="sourceCode" id="cb17" data-noeval="yes" data-tangle="plus.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> plus x y = x + y</span></code></pre></div>
+<div class="sourceCode" id="cb18" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-g</span> <span class="at">-O2</span> <span class="at">-S</span> <span class="at">-c</span> plus.ml</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span> plus.s <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> cfi <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> align <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> type <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-v</span> size <span class="kw">|</span> <span class="fu">grep</span> <span class="at">-C5</span> lea</span></code></pre></div>
 <pre class="example"><code> .file	1	&quot;plus.ml&quot;
  .loc	1	1	9
  .loc	1	1	15
@@ -195,37 +266,50 @@ camlPlus_one__entry:
 camlPlus__entry:
 .L101:
 </code></pre>
+<p><code>leaq</code> is “load effective address”, used here as a compact way to do arithmetic: it takes <code>rax</code>,
+the first argument, adds <code>rbx</code>, the second argument, and subtracts one. The reason is the tag bit.
+Each operand carries its own tag bit, and the result needs exactly one. If we add the two machine
+words as they are, we get (2/x/ + 1) + (2/y/ + 1) = 2(<em>x</em> + <em>y</em>) + 2, which has one tag bit too
+many, so we subtract one. For <code>x + 1</code> the same thing happens at compile time: the encoded
+constant is 3, minus the extra tag bit is 2.</p>
 <figure class="fig fig-wide" id="ocaml-tagged" hidden>
 <div class="fig-body"></div>
 <figcaption>An OCaml <code>int</code> n is stored as the machine word 2n + 1: 63 bits of value and a tag bit that is always 1. That is why adding 1 compiles to <code>addq $2</code>, and why adding two integers needs the extra <code>-1</code> in <code>leaq -1(%rax,%rbx)</code>.</figcaption>
 </figure>
 
-<h3 id="performance-of-addition">Performance of addition</h3>
-<div class="sourceCode" id="cb15" data-noeval="yes" data-tangle="intadd.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span> <span class="kw">in</span></span>
-<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    x := !x + <span class="dv">1</span></span>
-<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> !x</span></code></pre></div>
-<div class="sourceCode" id="cb16" data-tangle="cintadd.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x<span class="op">;</span></span>
-<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb17" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> intadd.ml <span class="at">-o</span> intadd</span>
-<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./intadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cintadd.c <span class="at">-o</span> cintadd</span>
-<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cintadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<p>For comparison, the same two functions in C compile to <code>lea</code> instructions as well. C’s <code>x + 1</code> is
+a “load effective address” of the first argument plus one, returned in <code>rax</code>. That is not much
+different from adding two.</p>
+<h1 id="what-does-the-tag-bit-cost">What does the tag bit cost?</h1>
+<p>If the instructions are about the same, the running time should be too. Here are two programs,
+one in OCaml and one in C, that add one in a loop many, many times:</p>
+<div class="sourceCode" id="cb20" data-noeval="yes" data-tangle="intadd.ml"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span> <span class="kw">in</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    x := !x + <span class="dv">1</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> !x</span></code></pre></div>
+<div class="sourceCode" id="cb21" data-tangle="cintadd.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb21-11"><a href="#cb21-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x<span class="op">;</span></span>
+<span id="cb21-12"><a href="#cb21-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<p>When I compiled the C version with <code>-O1</code>, the two programs ran in about the same time, so there
+is not much difference in the amount of work done. The fun part comes with <code>-O2</code>:</p>
+<div class="sourceCode" id="cb22" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> intadd.ml <span class="at">-o</span> intadd</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./intadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cintadd.c <span class="at">-o</span> cintadd</span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cintadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
 <pre class="example"><code>OCaml:
 Command exited with non-zero status 1
 0.24user 0.00system 0:00.24elapsed 100%CPU (0avgtext+0avgdata 1664maxresident)k
@@ -234,145 +318,79 @@ C:
 0.00user 0.00system 0:00.00elapsed 80%CPU (0avgtext+0avgdata 1152maxresident)k
 0inputs+0outputs (0major+65minor)pagefaults 0swaps
 </code></pre>
-<h3 id="performance-of-multiplication">Performance of multiplication</h3>
-<div class="sourceCode" id="cb19" data-tangle="intmul.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span> <span class="kw">in</span></span>
-<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>    x := !x * <span class="dv">86</span></span>
-<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> !x</span></code></pre></div>
-<div class="sourceCode" id="cb20" data-tangle="cintmul.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">*</span> <span class="dv">86</span><span class="op">;</span></span>
-<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x<span class="op">;</span></span>
-<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb21" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> intmul.ml <span class="at">-o</span> intmul</span>
-<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./intmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cintmul.c <span class="at">-o</span> cintmul</span>
-<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cintmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
-<pre class="example"><code>OCaml:
-0.96user 0.00system 0:00.96elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
-0inputs+0outputs (0major+104minor)pagefaults 0swaps
-C:
-0.71user 0.00system 0:00.71elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
-0inputs+0outputs (0major+63minor)pagefaults 0swaps
-</code></pre>
-<h2 id="floats">Floats</h2>
-<h3 id="memory-representation-1">Memory representation</h3>
-<div class="sourceCode" id="cb23" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> v = <span class="dv">0</span>. <span class="kw">in</span></span>
-<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> vr = Obj.repr v <span class="kw">in</span></span>
-<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block vr, Obj.reachable_words vr, Obj.tag vr</span></code></pre></div>
+<p>The C program now runs in zero seconds. Is it really that fast? No. Looking at the generated
+assembly shows that with <code>-O2</code> there is no loop left at all: the compiler worked out the answer
+and removed it. With <code>-O1</code> the loop is there. The lesson is to check your assembly before you run
+benchmarks and draw conclusions from the running times.</p>
+<h2 id="multiplication">Multiplication</h2>
+<p>The next pair of programs multiplies by 86 in a loop. (The sources of this and of the remaining
+benchmarks are in the <a href="#appendix-benchmark-programs">appendix</a>.) The constant is chosen
+carefully, so that both compilers emit a real multiplication instruction. With a “nicer” constant
+GCC might produce a bunch of additions and shifts instead.</p>
+<p>This time C is a little faster: 0.71 seconds against 0.96 for a billion iterations. The C loop is
+basically one instruction, a multiplication by 86, plus the loop counter. The OCaml loop does
+more. Multiplying two tagged words does not give a correctly tagged product, so the code has to
+adjust: for a constant, it multiplies the tagged word by 86 and then subtracts 85, because
+(2/x/ + 1) × 86 − 85 = 2(86/x/) + 1. So multiplication on OCaml’s encoded integers is a bit more
+expensive than on naked integers in C.</p>
+<p>There is another fun detail here. In the C assembly at <code>-O2</code> the constant is not 86 but 7396,
+which is 86 × 86: the compiler unrolled the loop to do two iterations at once. It makes no real
+difference to the running time, though.</p>
+<h1 id="floats-are-boxed">Floats are boxed</h1>
+<p>Now the same set of experiments with floats. First, the three questions:</p>
+<div class="sourceCode" id="cb24" data-exports="both"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb24-1"><a href="#cb24-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> v = <span class="dv">0</span>. <span class="kw">in</span></span>
+<span id="cb24-2"><a href="#cb24-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> vr = Obj.repr v <span class="kw">in</span></span>
+<span id="cb24-3"><a href="#cb24-3" aria-hidden="true" tabindex="-1"></a>Obj.is_block vr, Obj.reachable_words vr, Obj.tag vr</span></code></pre></div>
 <pre class="example"><code>(true, 2, 253)
 </code></pre>
-<h3 id="performance-of-direct-addition">Performance of direct addition</h3>
-<div class="sourceCode" id="cb25" data-tangle="floatadd.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb25-2"><a href="#cb25-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb25-3"><a href="#cb25-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>. <span class="kw">in</span></span>
-<span id="cb25-4"><a href="#cb25-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb25-5"><a href="#cb25-5" aria-hidden="true" tabindex="-1"></a>    x := !x +. <span class="dv">86</span>.</span>
-<span id="cb25-6"><a href="#cb25-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb25-7"><a href="#cb25-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
-<div class="sourceCode" id="cb26" data-tangle="cfloatadd.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb26-5"><a href="#cb26-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb26-6"><a href="#cb26-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb26-7"><a href="#cb26-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb26-8"><a href="#cb26-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">+</span> <span class="fl">86.</span><span class="op">;</span></span>
-<span id="cb26-9"><a href="#cb26-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb26-10"><a href="#cb26-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb26-11"><a href="#cb26-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
-<span id="cb26-12"><a href="#cb26-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb27" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatadd.ml <span class="at">-o</span> floatadd</span>
-<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloatadd.c <span class="at">-o</span> cfloatadd</span>
-<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
-<pre class="example"><code>OCaml:
-Command exited with non-zero status 86
-0.73user 0.00system 0:00.73elapsed 99%CPU (0avgtext+0avgdata 1792maxresident)k
-0inputs+0outputs (0major+105minor)pagefaults 0swaps
-C:
-0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
-0inputs+0outputs (0major+64minor)pagefaults 0swaps
-</code></pre>
-<h3 id="performance-of-direct-multiplication">Performance of direct multiplication</h3>
-<div class="sourceCode" id="cb29" data-tangle="floatmul.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb29-3"><a href="#cb29-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span>. <span class="kw">in</span></span>
-<span id="cb29-4"><a href="#cb29-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb29-5"><a href="#cb29-5" aria-hidden="true" tabindex="-1"></a>    x := !x *. <span class="dv">86</span>.</span>
-<span id="cb29-6"><a href="#cb29-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb29-7"><a href="#cb29-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
-<div class="sourceCode" id="cb30" data-tangle="cfloatmul.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb30-1"><a href="#cb30-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb30-2"><a href="#cb30-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb30-3"><a href="#cb30-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb30-4"><a href="#cb30-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb30-5"><a href="#cb30-5" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb30-6"><a href="#cb30-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb30-7"><a href="#cb30-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb30-8"><a href="#cb30-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">*</span> <span class="fl">86.</span><span class="op">;</span></span>
-<span id="cb30-9"><a href="#cb30-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb30-10"><a href="#cb30-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb30-11"><a href="#cb30-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
-<span id="cb30-12"><a href="#cb30-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb31" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatmul.ml <span class="at">-o</span> floatmul</span>
-<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb31-4"><a href="#cb31-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb31-5"><a href="#cb31-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O1</span> cfloatmul.c <span class="at">-o</span> cfloatmul</span>
-<span id="cb31-6"><a href="#cb31-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
-<pre class="example"><code>OCaml:
-0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
-0inputs+0outputs (0major+105minor)pagefaults 0swaps
-C:
-0.71user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
-0inputs+0outputs (0major+65minor)pagefaults 0swaps
-</code></pre>
-<h3 id="performance-of-indirect-addition">Performance of indirect addition</h3>
-<div class="sourceCode" id="cb33" data-tangle="floataddf.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] plusf x = x +. <span class="dv">86</span>.</span>
-<span id="cb33-2"><a href="#cb33-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>. <span class="kw">in</span></span>
-<span id="cb33-6"><a href="#cb33-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb33-7"><a href="#cb33-7" aria-hidden="true" tabindex="-1"></a>    x := plusf !x</span>
-<span id="cb33-8"><a href="#cb33-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb33-9"><a href="#cb33-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
-<div class="sourceCode" id="cb34" data-tangle="cfloataddf.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb34-2"><a href="#cb34-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb34-3"><a href="#cb34-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">double</span> plusf<span class="op">(</span><span class="dt">double</span> x<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb34-4"><a href="#cb34-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">+</span> <span class="fl">86.</span><span class="op">;</span></span>
-<span id="cb34-5"><a href="#cb34-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb34-6"><a href="#cb34-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb34-7"><a href="#cb34-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb34-8"><a href="#cb34-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb34-9"><a href="#cb34-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb34-10"><a href="#cb34-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb34-11"><a href="#cb34-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb34-12"><a href="#cb34-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> plusf<span class="op">(</span>x<span class="op">);</span></span>
-<span id="cb34-13"><a href="#cb34-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb34-14"><a href="#cb34-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb34-15"><a href="#cb34-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
-<span id="cb34-16"><a href="#cb34-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb35" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floataddf.ml <span class="at">-o</span> floataddf</span>
-<span id="cb35-3"><a href="#cb35-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floataddf 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb35-4"><a href="#cb35-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb35-5"><a href="#cb35-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloataddf.c <span class="at">-o</span> cfloataddf</span>
-<span id="cb35-6"><a href="#cb35-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloataddf 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<p>A <code>float</code> is a block. Two words are reachable from it, not three as with <code>Int64.t</code>, and its tag
+is 253. So it is not a custom block; it is a special kind of block just for floats, and
+<code>mlvalues.h</code> confirms it:</p>
+<div class="sourceCode" id="cb26"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a><span class="co">/* Floating-point numbers. */</span></span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a><span class="pp">#define Double_tag </span><span class="dv">253</span></span></code></pre></div>
+<p>The runtime knows that the data in such a block is a double, so there is no need for a suite of
+operations, and that saves a word. The indirection remains, though: a <code>float</code> value is a pointer
+to a header followed by the actual number.</p>
+<p>One would expect that indirection to cost something. Yet in a plain loop, like the ones we had
+for integers, it costs nothing. Float addition takes 0.73 seconds in OCaml and 0.72 in C; float
+multiplication takes 0.72 and 0.71. Unlike with integers, there is no gap even for
+multiplication. The assembly explains why: both compilers produce the same floating-point
+instruction inside a tight loop. The OCaml compiler sees that the same value is used over and
+over within one function, keeps it unboxed in a register, and does not box it on every
+iteration.</p>
+<p>It cannot do that across a function call. Let’s move the operation into a function that the
+compiler is forbidden to inline, in both languages:</p>
+<div class="sourceCode" id="cb27" data-tangle="floataddf.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] plusf x = x +. <span class="dv">86</span>.</span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>. <span class="kw">in</span></span>
+<span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>    x := plusf !x</span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
+<div class="sourceCode" id="cb28" data-tangle="cfloataddf.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb28-1"><a href="#cb28-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb28-2"><a href="#cb28-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-3"><a href="#cb28-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">double</span> plusf<span class="op">(</span><span class="dt">double</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb28-4"><a href="#cb28-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">+</span> <span class="fl">86.</span><span class="op">;</span></span>
+<span id="cb28-5"><a href="#cb28-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb28-6"><a href="#cb28-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-7"><a href="#cb28-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb28-8"><a href="#cb28-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb28-9"><a href="#cb28-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-10"><a href="#cb28-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb28-11"><a href="#cb28-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb28-12"><a href="#cb28-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> plusf<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb28-13"><a href="#cb28-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb28-14"><a href="#cb28-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb28-15"><a href="#cb28-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
+<span id="cb28-16"><a href="#cb28-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb29" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb29-2"><a href="#cb29-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floataddf.ml <span class="at">-o</span> floataddf</span>
+<span id="cb29-3"><a href="#cb29-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floataddf 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb29-4"><a href="#cb29-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb29-5"><a href="#cb29-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloataddf.c <span class="at">-o</span> cfloataddf</span>
+<span id="cb29-6"><a href="#cb29-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloataddf 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
 <pre class="example"><code>OCaml:
 Command exited with non-zero status 86
 4.87user 0.00system 0:04.88elapsed 99%CPU (0avgtext+0avgdata 3712maxresident)k
@@ -381,86 +399,22 @@ C:
 1.22user 0.00system 0:01.22elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
 0inputs+0outputs (0major+66minor)pagefaults 0swaps
 </code></pre>
-<h3 id="performance-of-indirect-multiplication">Performance of indirect multiplication</h3>
-<div class="sourceCode" id="cb37" data-tangle="floatmulf.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] mulf x = x *. <span class="dv">86</span>.</span>
-<span id="cb37-2"><a href="#cb37-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb37-4"><a href="#cb37-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb37-5"><a href="#cb37-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span>. <span class="kw">in</span></span>
-<span id="cb37-6"><a href="#cb37-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb37-7"><a href="#cb37-7" aria-hidden="true" tabindex="-1"></a>    x := mulf !x</span>
-<span id="cb37-8"><a href="#cb37-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb37-9"><a href="#cb37-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
-<div class="sourceCode" id="cb38" data-tangle="cfloatmulf.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">double</span> mulf<span class="op">(</span><span class="dt">double</span> x<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">*</span> <span class="fl">86.</span><span class="op">;</span></span>
-<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb38-9"><a href="#cb38-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb38-10"><a href="#cb38-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb38-11"><a href="#cb38-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb38-12"><a href="#cb38-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> mulf<span class="op">(</span>x<span class="op">);</span></span>
-<span id="cb38-13"><a href="#cb38-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb38-14"><a href="#cb38-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb38-15"><a href="#cb38-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
-<span id="cb38-16"><a href="#cb38-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb39" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatmulf.ml <span class="at">-o</span> floatmulf</span>
-<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatmulf 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloatmulf.c <span class="at">-o</span> cfloatmulf</span>
-<span id="cb39-6"><a href="#cb39-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatmulf 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
-<pre class="example"><code>OCaml:
-0.48user 0.00system 0:00.48elapsed 99%CPU (0avgtext+0avgdata 3840maxresident)k
-0inputs+0outputs (0major+621minor)pagefaults 0swaps
-C:
-0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 1024maxresident)k
-0inputs+0outputs (0major+61minor)pagefaults 0swaps
-</code></pre>
-<h2 id="integers-again-int64.t">Integers again, <code>Int64.t</code></h2>
-<div class="sourceCode" id="cb41" data-tangle="int64add.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] plus64 x = <span class="dt">Int64</span>.add x <span class="dv">86</span>L</span>
-<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
-<span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
-<span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>L <span class="kw">in</span></span>
-<span id="cb41-6"><a href="#cb41-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
-<span id="cb41-7"><a href="#cb41-7" aria-hidden="true" tabindex="-1"></a>    x := plus64 !x</span>
-<span id="cb41-8"><a href="#cb41-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
-<span id="cb41-9"><a href="#cb41-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (<span class="dt">Int64</span>.to_int !x)</span></code></pre></div>
-<div class="sourceCode" id="cb42" data-tangle="cint64add.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb42-1"><a href="#cb42-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
-<span id="cb42-2"><a href="#cb42-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb42-3"><a href="#cb42-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">long</span> plus<span class="op">(</span><span class="dt">long</span> x<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb42-4"><a href="#cb42-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">+</span> <span class="dv">86</span><span class="op">;</span></span>
-<span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb42-6"><a href="#cb42-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb42-7"><a href="#cb42-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
-<span id="cb42-8"><a href="#cb42-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb42-9"><a href="#cb42-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb42-10"><a href="#cb42-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb42-11"><a href="#cb42-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
-<span id="cb42-12"><a href="#cb42-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> plus<span class="op">(</span>x<span class="op">);</span></span>
-<span id="cb42-13"><a href="#cb42-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
-<span id="cb42-14"><a href="#cb42-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb42-15"><a href="#cb42-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
-<span id="cb42-16"><a href="#cb42-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
-<div class="sourceCode" id="cb43" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb43-1"><a href="#cb43-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
-<span id="cb43-2"><a href="#cb43-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> int64add.ml <span class="at">-o</span> int64add</span>
-<span id="cb43-3"><a href="#cb43-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./int64add 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
-<span id="cb43-4"><a href="#cb43-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
-<span id="cb43-5"><a href="#cb43-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O1</span> cint64add.c <span class="at">-o</span> cint64add</span>
-<span id="cb43-6"><a href="#cb43-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cint64add 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
-<pre class="example"><code>OCaml:
-Command exited with non-zero status 86
-0.37user 0.00system 0:00.37elapsed 99%CPU (0avgtext+0avgdata 3712maxresident)k
-0inputs+0outputs (0major+619minor)pagefaults 0swaps
-C:
-0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 896maxresident)k
-0inputs+0outputs (0major+60minor)pagefaults 0swaps
-</code></pre>
-<h2 id="timings-side-by-side">Timings side by side</h2>
+<p>The function call costs something in C too: 1.22 seconds, up from 0.72. But the OCaml version now
+takes 4.87 seconds, four times as long as C. A function has to receive and return ordinary OCaml
+values, so on every iteration the argument is unboxed, the addition is done, and the result is
+put into a freshly allocated box. Multiplication through a call behaves the same way: 0.48
+seconds against 0.12 for a hundred million iterations.</p>
+<p>Besides time, boxing takes memory: one word for the pointer and two more on the heap where one
+word would do. That is a bit of a bummer if you need to do a lot of floating-point work on values
+that are not inside an array.</p>
+<h1 id="int64-again">Int64 again</h1>
+<p>To finish, let’s go back to <code>Int64.t</code> and compare it with a naked <code>long</code> in C, with the same
+setup: an addition inside a function that cannot be inlined. For a hundred million iterations
+OCaml takes 0.37 seconds and C takes 0.12, so it is about three times slower. Compare that with
+plain <code>int</code>, where addition performed pretty much the same as in C. The difference is all boxing,
+unboxing and memory indirection.</p>
+<p>So unless you really need that extra bit, <code>int</code> is the way to go.</p>
+<h1 id="timings-side-by-side">Timings side by side</h1>
 <figure class="fig fig-wide" id="ocaml-timings">
 <div class="fig-body">
 <div class="tlegend"><span><i class="k-ocaml"></i>OCaml</span><span><i class="k-c"></i>C</span><small>nanoseconds per iteration, lower is better</small></div>
@@ -477,6 +431,215 @@ C:
 <figcaption>All the timings above, as user time divided by the number of iterations. In the plain loops OCaml is close to C, except for integer addition, where the C compiler removes the loop altogether. Once the value has to cross a function call, a boxed <code>float</code> or <code>Int64.t</code> costs about four times as much as in C.</figcaption>
 </figure>
 
+<h1 id="summing-up">Summing up</h1>
+<p>Numbers in OCaml are kind of funny:</p>
+<ul>
+<li>An <code>int</code> has 63 bits, not 64. The lowest bit of its machine word is always 1, and the
+arithmetic you see in the assembly is not quite the arithmetic you wrote.</li>
+<li>A <code>float</code> and an <code>Int64.t</code> are boxed. They take more memory and have worse locality.</li>
+</ul>
+<p>The boxing is probably not something that will harm you, unless you need to do heavy numerics. In
+that case binding to an existing C library is the way to go.</p>
+<p>This is also a good demonstration of a trade-off. The uniform representation of values has many
+benefits; for one, it makes polymorphic functions simple to implement. But it has limitations
+too. That is why the effort to bring unboxed types to OCaml is so exciting: it would be gorgeous
+to write these sorts of algorithms natively in OCaml, without having to resort to C.</p>
+<h1 id="the-video">The video</h1>
+<div class="video-container">
+<iframe class="video" src="https://www.youtube.com/embed/EblI_VXaeIk" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+</div>
+
+<h1 id="appendix-benchmark-programs">Appendix: benchmark programs</h1>
+<p>All the timings in this post come from the programs and commands below, and from the two listed
+in the text. Note that the last two benchmarks run a hundred million iterations and the others
+run a billion.</p>
+<h2 id="setup">Setup</h2>
+<div class="sourceCode" id="cb31" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a><span class="fu">uname</span> <span class="at">-ro</span></span>
+<span id="cb31-2"><a href="#cb31-2" aria-hidden="true" tabindex="-1"></a><span class="ex">lscpu</span> <span class="kw">|</span> <span class="fu">grep</span> <span class="st">'Model name'</span></span>
+<span id="cb31-3"><a href="#cb31-3" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">--version</span> <span class="kw">|</span> <span class="fu">head</span> <span class="at">-n1</span></span></code></pre></div>
+<pre class="example"><code>: 6.4.6-100.fc37.x86_64 GNU/Linux
+: Model name:                      AMD Ryzen 5 3600 6-Core Processor
+: cc (GCC) 12.3.1 20230508 (Red Hat 12.3.1-1)
+</code></pre>
+<h2 id="integer-multiplication">Integer multiplication</h2>
+<div class="sourceCode" id="cb33" data-tangle="intmul.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb33-2"><a href="#cb33-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb33-3"><a href="#cb33-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span> <span class="kw">in</span></span>
+<span id="cb33-4"><a href="#cb33-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb33-5"><a href="#cb33-5" aria-hidden="true" tabindex="-1"></a>    x := !x * <span class="dv">86</span></span>
+<span id="cb33-6"><a href="#cb33-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb33-7"><a href="#cb33-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> !x</span></code></pre></div>
+<div class="sourceCode" id="cb34" data-tangle="cintmul.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb34-1"><a href="#cb34-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb34-2"><a href="#cb34-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb34-3"><a href="#cb34-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb34-4"><a href="#cb34-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb34-5"><a href="#cb34-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb34-6"><a href="#cb34-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb34-7"><a href="#cb34-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb34-8"><a href="#cb34-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">*</span> <span class="dv">86</span><span class="op">;</span></span>
+<span id="cb34-9"><a href="#cb34-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb34-10"><a href="#cb34-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb34-11"><a href="#cb34-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x<span class="op">;</span></span>
+<span id="cb34-12"><a href="#cb34-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb35" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb35-2"><a href="#cb35-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> intmul.ml <span class="at">-o</span> intmul</span>
+<span id="cb35-3"><a href="#cb35-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./intmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb35-4"><a href="#cb35-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb35-5"><a href="#cb35-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cintmul.c <span class="at">-o</span> cintmul</span>
+<span id="cb35-6"><a href="#cb35-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cintmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<pre class="example"><code>OCaml:
+0.96user 0.00system 0:00.96elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
+0inputs+0outputs (0major+104minor)pagefaults 0swaps
+C:
+0.71user 0.00system 0:00.71elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
+0inputs+0outputs (0major+63minor)pagefaults 0swaps
+</code></pre>
+<h2 id="float-addition">Float addition</h2>
+<div class="sourceCode" id="cb37" data-tangle="floatadd.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb37-1"><a href="#cb37-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb37-2"><a href="#cb37-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb37-3"><a href="#cb37-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>. <span class="kw">in</span></span>
+<span id="cb37-4"><a href="#cb37-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb37-5"><a href="#cb37-5" aria-hidden="true" tabindex="-1"></a>    x := !x +. <span class="dv">86</span>.</span>
+<span id="cb37-6"><a href="#cb37-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb37-7"><a href="#cb37-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
+<div class="sourceCode" id="cb38" data-tangle="cfloatadd.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb38-1"><a href="#cb38-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb38-2"><a href="#cb38-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb38-3"><a href="#cb38-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb38-4"><a href="#cb38-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb38-5"><a href="#cb38-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb38-6"><a href="#cb38-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb38-7"><a href="#cb38-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb38-8"><a href="#cb38-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">+</span> <span class="fl">86.</span><span class="op">;</span></span>
+<span id="cb38-9"><a href="#cb38-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb38-10"><a href="#cb38-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb38-11"><a href="#cb38-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
+<span id="cb38-12"><a href="#cb38-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb39" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb39-1"><a href="#cb39-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb39-2"><a href="#cb39-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatadd.ml <span class="at">-o</span> floatadd</span>
+<span id="cb39-3"><a href="#cb39-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb39-4"><a href="#cb39-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb39-5"><a href="#cb39-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloatadd.c <span class="at">-o</span> cfloatadd</span>
+<span id="cb39-6"><a href="#cb39-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatadd 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<pre class="example"><code>OCaml:
+Command exited with non-zero status 86
+0.73user 0.00system 0:00.73elapsed 99%CPU (0avgtext+0avgdata 1792maxresident)k
+0inputs+0outputs (0major+105minor)pagefaults 0swaps
+C:
+0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1024maxresident)k
+0inputs+0outputs (0major+64minor)pagefaults 0swaps
+</code></pre>
+<h2 id="float-multiplication">Float multiplication</h2>
+<div class="sourceCode" id="cb41" data-tangle="floatmul.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span>. <span class="kw">in</span></span>
+<span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a>    x := !x *. <span class="dv">86</span>.</span>
+<span id="cb41-6"><a href="#cb41-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb41-7"><a href="#cb41-7" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
+<div class="sourceCode" id="cb42" data-tangle="cfloatmul.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb42-1"><a href="#cb42-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb42-2"><a href="#cb42-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb42-3"><a href="#cb42-3" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb42-4"><a href="#cb42-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb42-6"><a href="#cb42-6" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb42-7"><a href="#cb42-7" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb42-8"><a href="#cb42-8" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> x <span class="op">*</span> <span class="fl">86.</span><span class="op">;</span></span>
+<span id="cb42-9"><a href="#cb42-9" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb42-10"><a href="#cb42-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb42-11"><a href="#cb42-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
+<span id="cb42-12"><a href="#cb42-12" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb43" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb43-1"><a href="#cb43-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb43-2"><a href="#cb43-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatmul.ml <span class="at">-o</span> floatmul</span>
+<span id="cb43-3"><a href="#cb43-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb43-4"><a href="#cb43-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb43-5"><a href="#cb43-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O1</span> cfloatmul.c <span class="at">-o</span> cfloatmul</span>
+<span id="cb43-6"><a href="#cb43-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatmul 1000000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<pre class="example"><code>OCaml:
+0.72user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1664maxresident)k
+0inputs+0outputs (0major+105minor)pagefaults 0swaps
+C:
+0.71user 0.00system 0:00.72elapsed 99%CPU (0avgtext+0avgdata 1152maxresident)k
+0inputs+0outputs (0major+65minor)pagefaults 0swaps
+</code></pre>
+<h2 id="float-multiplication-through-a-call">Float multiplication through a call</h2>
+<div class="sourceCode" id="cb45" data-tangle="floatmulf.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb45-1"><a href="#cb45-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] mulf x = x *. <span class="dv">86</span>.</span>
+<span id="cb45-2"><a href="#cb45-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb45-3"><a href="#cb45-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb45-4"><a href="#cb45-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb45-5"><a href="#cb45-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">1</span>. <span class="kw">in</span></span>
+<span id="cb45-6"><a href="#cb45-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb45-7"><a href="#cb45-7" aria-hidden="true" tabindex="-1"></a>    x := mulf !x</span>
+<span id="cb45-8"><a href="#cb45-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb45-9"><a href="#cb45-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (Int.of_float !x)</span></code></pre></div>
+<div class="sourceCode" id="cb46" data-tangle="cfloatmulf.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb46-1"><a href="#cb46-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb46-2"><a href="#cb46-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb46-3"><a href="#cb46-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">double</span> mulf<span class="op">(</span><span class="dt">double</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb46-4"><a href="#cb46-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">*</span> <span class="fl">86.</span><span class="op">;</span></span>
+<span id="cb46-5"><a href="#cb46-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb46-6"><a href="#cb46-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb46-7"><a href="#cb46-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb46-8"><a href="#cb46-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb46-9"><a href="#cb46-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb46-10"><a href="#cb46-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">double</span> x <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb46-11"><a href="#cb46-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb46-12"><a href="#cb46-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> mulf<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb46-13"><a href="#cb46-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb46-14"><a href="#cb46-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb46-15"><a href="#cb46-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
+<span id="cb46-16"><a href="#cb46-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb47" data-results="verbatim" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb47-1"><a href="#cb47-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb47-2"><a href="#cb47-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> floatmulf.ml <span class="at">-o</span> floatmulf</span>
+<span id="cb47-3"><a href="#cb47-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./floatmulf 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb47-4"><a href="#cb47-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb47-5"><a href="#cb47-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O2</span> cfloatmulf.c <span class="at">-o</span> cfloatmulf</span>
+<span id="cb47-6"><a href="#cb47-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cfloatmulf 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<pre class="example"><code>OCaml:
+0.48user 0.00system 0:00.48elapsed 99%CPU (0avgtext+0avgdata 3840maxresident)k
+0inputs+0outputs (0major+621minor)pagefaults 0swaps
+C:
+0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 1024maxresident)k
+0inputs+0outputs (0major+61minor)pagefaults 0swaps
+</code></pre>
+<h2 id="int64-addition-through-a-call">Int64 addition through a call</h2>
+<div class="sourceCode" id="cb49" data-tangle="int64add.ml" data-noeval="yes"><pre class="sourceCode ocaml"><code class="sourceCode ocaml"><span id="cb49-1"><a href="#cb49-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> [@inline never] plus64 x = <span class="dt">Int64</span>.add x <span class="dv">86</span>L</span>
+<span id="cb49-2"><a href="#cb49-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb49-3"><a href="#cb49-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> () =</span>
+<span id="cb49-4"><a href="#cb49-4" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> niter = <span class="dt">int_of_string</span> <span class="dt">Sys</span>.argv.(<span class="dv">1</span>) <span class="kw">in</span></span>
+<span id="cb49-5"><a href="#cb49-5" aria-hidden="true" tabindex="-1"></a>  <span class="kw">let</span> x = <span class="dt">ref</span> <span class="dv">0</span>L <span class="kw">in</span></span>
+<span id="cb49-6"><a href="#cb49-6" aria-hidden="true" tabindex="-1"></a>  <span class="kw">for</span> i = <span class="dv">0</span> <span class="kw">to</span> niter <span class="kw">do</span></span>
+<span id="cb49-7"><a href="#cb49-7" aria-hidden="true" tabindex="-1"></a>    x := plus64 !x</span>
+<span id="cb49-8"><a href="#cb49-8" aria-hidden="true" tabindex="-1"></a>  <span class="kw">done</span>;</span>
+<span id="cb49-9"><a href="#cb49-9" aria-hidden="true" tabindex="-1"></a>  <span class="dt">exit</span> (<span class="dt">Int64</span>.to_int !x)</span></code></pre></div>
+<div class="sourceCode" id="cb50" data-tangle="cint64add.c" data-noeval="yes"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb50-1"><a href="#cb50-1" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;stdlib.h&gt;</span></span>
+<span id="cb50-2"><a href="#cb50-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb50-3"><a href="#cb50-3" aria-hidden="true" tabindex="-1"></a>__attribute__<span class="op">((</span>noinline<span class="op">))</span> <span class="dt">long</span> plus<span class="op">(</span><span class="dt">long</span> x<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb50-4"><a href="#cb50-4" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> x <span class="op">+</span> <span class="dv">86</span><span class="op">;</span></span>
+<span id="cb50-5"><a href="#cb50-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb50-6"><a href="#cb50-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb50-7"><a href="#cb50-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">(</span><span class="dt">int</span> argc<span class="op">,</span> <span class="dt">char</span><span class="op">*</span> argv<span class="op">[])</span> <span class="op">{</span></span>
+<span id="cb50-8"><a href="#cb50-8" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> niter <span class="op">=</span> atol<span class="op">(</span>argv<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb50-9"><a href="#cb50-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb50-10"><a href="#cb50-10" aria-hidden="true" tabindex="-1"></a>  <span class="dt">long</span> x <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb50-11"><a href="#cb50-11" aria-hidden="true" tabindex="-1"></a>  <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> niter<span class="op">;</span> i<span class="op">++)</span> <span class="op">{</span></span>
+<span id="cb50-12"><a href="#cb50-12" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> plus<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb50-13"><a href="#cb50-13" aria-hidden="true" tabindex="-1"></a>  <span class="op">}</span></span>
+<span id="cb50-14"><a href="#cb50-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb50-15"><a href="#cb50-15" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>x<span class="op">;</span></span>
+<span id="cb50-16"><a href="#cb50-16" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+<div class="sourceCode" id="cb51" data-results="output" data-exports="both"><pre class="sourceCode bash"><code class="sourceCode bash"><span id="cb51-1"><a href="#cb51-1" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;OCaml:&quot;</span></span>
+<span id="cb51-2"><a href="#cb51-2" aria-hidden="true" tabindex="-1"></a><span class="ex">opam</span> exec <span class="at">--switch</span><span class="op">=</span>4.14.1 <span class="at">--</span> ocamlopt <span class="at">-O2</span> int64add.ml <span class="at">-o</span> int64add</span>
+<span id="cb51-3"><a href="#cb51-3" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./int64add 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span>
+<span id="cb51-4"><a href="#cb51-4" aria-hidden="true" tabindex="-1"></a><span class="bu">echo</span> <span class="st">&quot;C:&quot;</span></span>
+<span id="cb51-5"><a href="#cb51-5" aria-hidden="true" tabindex="-1"></a><span class="fu">cc</span> <span class="at">-O1</span> cint64add.c <span class="at">-o</span> cint64add</span>
+<span id="cb51-6"><a href="#cb51-6" aria-hidden="true" tabindex="-1"></a><span class="ex">/bin/time</span> ./cint64add 100000000 <span class="dv">2</span><span class="op">&gt;&amp;</span><span class="dv">1</span></span></code></pre></div>
+<pre class="example"><code>OCaml:
+Command exited with non-zero status 86
+0.37user 0.00system 0:00.37elapsed 99%CPU (0avgtext+0avgdata 3712maxresident)k
+0inputs+0outputs (0major+619minor)pagefaults 0swaps
+C:
+0.12user 0.00system 0:00.12elapsed 100%CPU (0avgtext+0avgdata 896maxresident)k
+0inputs+0outputs (0major+60minor)pagefaults 0swaps
+</code></pre>
   </section>
 
   <div class="endmark" aria-hidden="true">■</div>

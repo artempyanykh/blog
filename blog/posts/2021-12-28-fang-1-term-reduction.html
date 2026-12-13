@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Writing a compiler in F#, part 1: term reduction by substitution &middot; Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="Writing a compiler in F#, part 1: term reduction by substitution">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://pianykh.com/blog/posts/2021-12-28-fang-1-term-reduction.html">
+  <link rel="canonical" href="https://pianykh.com/blog/posts/2021-12-28-fang-1-term-reduction.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="../atom.xml">
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="../css/default.css">
+  <link rel="stylesheet" href="../css/syntax.css">
+  
+</head>
+
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <div class="wordmark">
+      <span class="wordmark-link">
+        <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <a xlink:href="/">
+    <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
+  </a>
+
+  <title>Writing a compiler in F#, part 1: term reduction by substitution</title>
+
+  <rect id="bg" width="726" height="726" rx="47.41" ry="47.41"></rect>
+
+  <g>
+    <path id="letter" d="M1533.7,1732.64c-9.79-25.5-19.58-51-28.48-81.14h-4.45c-6.23,24.73-17.8,53.32-27.59,78.82l-88.1,216.38h-81.87L1459,1600.49c3.56-8.5,5.34-13.91,5.34-17.77,0-4.64-1.78-11.59-6.23-20.87-27.59-65.68-59.62-117.46-112.12-117.46a105.24,105.24,0,0,0-15.13.77l7.12-52.55c7.12-2.32,19.58-3.09,30.26-3.09,84.54,0,124.58,70.32,170.85,177l164.62,380.2h-82.76Z" transform="translate(-1144 -1314)"></path>
+  </g>
+</svg>
+
+        <a href="../"><span class="wordmark-text">ab notes</span></a>
+      </span>
+    </div>
+
+    <nav class="site-nav" aria-label="Site">
+      <a href="../archive.html">Archive</a>
+      <a href="../talks.html">Talks</a>
+      <a href="../about.html">About</a>
+      <a href="../atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <article class="post">
+  <header class="post-head">
+    <div class="kicker"><a href="../topics/compilers.html">compilers</a> <span class="sep">&middot;</span> <a href="../topics/fsharp.html">fsharp</a></div>
+    <h1 class="headline">Writing a compiler in F#, part 1: term reduction by substitution</h1>
+    <div class="dateline">
+      <time datetime="2021-12-28">December 28, 2021</time>
+      <span class="sep">&middot;</span> 11 min read
+    </div>
+  </header>
+
+  <section class="post-body">
+    <p><em>This is the written companion to <a href="#the-video">part 1 of the video series</a> in which I build a
+compiler backend for Fang, a small <strong>f</strong>unctional l<strong>ang</strong>uage, in F#.</em></p>
+<p>In this part we define the language’s abstract syntax tree and write the simplest interpreter that
+can run it: about a hundred lines that evaluate a program by rewriting its syntax tree. It is slow,
+but it is enough to compute Fibonacci numbers with nothing but lambdas, and to see the
+difference between lazy and eager evaluation in one line of code.</p>
+<!--more-->
+<div class="fang-series">
+<p><strong>Writing a compiler in F#</strong>, a companion to the <a href="../posts/2022-09-12-writing-compiler-series.html">video series</a>:</p>
+<ol>
+<li class="is-here">
+Term reduction by substitution
+</li>
+<li>
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">Environments, closures, let-bindings</a>
+</li>
+<li>
+<a href="../posts/2022-05-09-fang-3-bytecode-basics.html">Bytecode basics</a>
+</li>
+<li>
+<a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">Bytecode and let-bindings</a>
+</li>
+<li>
+<a href="../posts/2022-09-12-fang-5-bytecode-finale.html">Bytecode finale</a>
+</li>
+</ol>
+</div>
+<h1 id="why-and-the-plan">Why, and the plan</h1>
+<p>I had a few days off before the New Year and wanted to do something new. Writing a compiler is
+challenging and a good way to learn, and I had used neither F# nor .NET before. The .NET 6 SDK
+runs on Windows, Linux and macOS, including natively on M1, so it was a good moment to try both.</p>
+<p>A compiler usually has at least two parts. The <em>front end</em> parses source code, analyses it, and
+produces an internal representation, for example an abstract syntax tree (AST). The <em>back end</em>
+takes that representation and does one of three things with it:</p>
+<figure class="fig" id="fang-plan">
+<div class="fig-body">
+<div class="fang-plan">
+<div class="stage is-skipped">
+<b>Front end</b><small>parsing, semantic analysis</small><em>skipped: ASTs are written by hand</em>
+</div>
+<div class="arrow">
+→
+</div>
+<div class="stage">
+<b>AST</b><small>internal representation</small><em>this part</em>
+</div>
+<div class="arrow">
+→
+</div>
+<div class="backends">
+<div class="stage">
+<b>Interpreter</b><small>walk the tree and execute it</small><em>parts 1 and 2</em>
+</div>
+<div class="stage">
+<b>Bytecode</b><small>instructions for a virtual machine</small><em>parts 3 to 5</em>
+</div>
+<div class="stage is-skipped">
+<b>Native code</b><small>instructions for a real machine</small><em>not covered in the series</em>
+</div>
+</div>
+</div>
+</div>
+<figcaption>
+The series is about the back end. Each part implements one complete way to run a Fang program.
+</figcaption>
+</figure>
+<p>The series skips the front end and starts from an AST built by hand. The interpreter comes first
+because it is the easiest back end to write, and it comes in two versions: a simple one that reduces
+expressions by substitution (this part), and a faster one (<a href="../posts/2022-01-10-fang-2-environments-closures.html">part 2</a>).
+Bytecode follows.</p>
+<h1 id="the-language">The language</h1>
+<p>Fang is a variation of the untyped λ-calculus, which has only three kinds of terms:</p>
+<ol type="1">
+<li>a <em>variable</em>, such as <code>x</code>;</li>
+<li>a <em>lambda abstraction</em>, such as <code>λx. x + 1</code>: a function with a bound variable <code>x</code> and a body;</li>
+<li>an <em>application</em> of one term to another, such as <code>(λx. x + 1) y</code>.</li>
+</ol>
+<p>That is the whole calculus. There are no numbers and no arithmetic in it. Numbers, booleans and
+operations on them can be encoded with lambdas alone (Church encoding), but the encoding is not
+fun to work with. So Fang adds three things on top: integer literals, built-in arithmetic and
+comparison, and a conditional.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> VarName = <span class="dt">string</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> BType = Int <span class="kw">of</span> <span class="dt">int</span></span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ArithmeticFn =</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    | Add</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    | Sub</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    | Mul</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    | Div</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> ComparisonFn =</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    | Less</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    | Equal</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    | Greater</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> BuiltinFn =</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>    | Arithmetic <span class="kw">of</span> fn: ArithmeticFn * opA: Expr * opB: Expr</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>    | Comparison <span class="kw">of</span> fn: ComparisonFn * lhs: Expr * rhs: Expr</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="kw">and</span> Expr =</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    | Var <span class="kw">of</span> VarName</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    | Abs <span class="kw">of</span> var: VarName * body: Expr</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    | App <span class="kw">of</span> expr: Expr * arg: Expr</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>    | Lit <span class="kw">of</span> BType</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>    | Builtin <span class="kw">of</span> BuiltinFn</span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>    | Cond <span class="kw">of</span> pred: Expr * trueBranch: Expr * falseBranch: Expr</span></code></pre></div>
+<p>In F#, as in OCaml, a name must be defined before it is used. <code>BuiltinFn</code> and <code>Expr</code> refer to each
+other, so no order of definitions works; the <code>and</code> keyword exists for exactly this case.</p>
+<p>The first three cases of <code>Expr</code> are the λ-calculus. The last three are the additions.</p>
+<p>With no parser, programs are values of type <code>Expr</code> written by hand. Here is the increment function
+<code>λx. x + 1</code> and its application to a number:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> lit <span class="op">(</span>n: <span class="dt">int</span><span class="op">)</span> = Lit<span class="op">(</span>Int n<span class="op">)</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> incrFn =</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    Abs<span class="op">(</span>var = <span class="st">&quot;x&quot;</span>, body = Builtin<span class="op">(</span>Arithmetic<span class="op">(</span>Add, Var <span class="st">&quot;x&quot;</span>, lit <span class="dv">1</span><span class="op">)))</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> incrApp <span class="op">(</span>n: <span class="dt">int</span><span class="op">)</span> = App<span class="op">(</span>expr = incrFn, arg = lit n<span class="op">)</span></span></code></pre></div>
+<h1 id="evaluation-by-term-reduction">Evaluation by term reduction</h1>
+<p>To evaluate an expression we need a function that takes an <code>Expr</code> and returns something. In this
+part it returns another <code>Expr</code>: the input, reduced as far as it will go. Evaluating
+<code>(λx. x + 1) 42</code> should give the literal <code>43</code>.</p>
+<p>Since the language is untyped, some terms cannot be reduced to anything meaningful. Applying the
+number <code>1</code> to a function is one example. We could encode the failure in the result type, but
+malformed terms are the sad path, and exceptions keep the code focused on the interesting part:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> EvalError = WrongType <span class="kw">of</span> Expr * expectedType: <span class="dt">string</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="kw">exception</span> EvalException <span class="kw">of</span> EvalError</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> exprAsInt =</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">function</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    | Lit <span class="op">(</span>Int i<span class="op">)</span> -&gt; i</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    | other -&gt; raise <span class="op">(</span>EvalException<span class="op">(</span>WrongType<span class="op">(</span>other, <span class="st">&quot;int&quot;</span><span class="op">)))</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> exprAsAbs =</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">function</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>    | Abs <span class="op">(</span>var, body<span class="op">)</span> -&gt; var, body</span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>    | other -&gt; raise <span class="op">(</span>EvalException<span class="op">(</span>WrongType<span class="op">(</span>other, <span class="st">&quot;lambda&quot;</span><span class="op">)))</span></span></code></pre></div>
+<p>The evaluator is one recursive function with a case for each kind of expression:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> evalArithmetic fn a b =</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">match</span> fn <span class="kw">with</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    | Add -&gt; a + b</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    | Sub -&gt; a - b</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    | Mul -&gt; a * b</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    | Div -&gt; a / b</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> evalComparison fn l r =</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">match</span> fn <span class="kw">with</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    | Less -&gt; <span class="kw">if</span> l &lt; r <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    | Equal -&gt; <span class="kw">if</span> l = r <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    | Greater -&gt; <span class="kw">if</span> l &gt; r <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> <span class="kw">rec</span> eval <span class="op">(</span>expr: Expr<span class="op">)</span> : Expr =</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">match</span> expr <span class="kw">with</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    | Lit _ -&gt; expr</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    | Builtin <span class="op">(</span>Arithmetic <span class="op">(</span>fn, opA, opB<span class="op">))</span> -&gt;</span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> a = eval opA |&gt; exprAsInt</span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> b = eval opB |&gt; exprAsInt</span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>        Lit<span class="op">(</span>Int<span class="op">(</span>evalArithmetic fn a b<span class="op">))</span></span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a>    | Builtin <span class="op">(</span>Comparison <span class="op">(</span>fn, lhs, rhs<span class="op">))</span> -&gt;</span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> l = eval lhs |&gt; exprAsInt</span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> r = eval rhs |&gt; exprAsInt</span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a>        Lit<span class="op">(</span>Int<span class="op">(</span>evalComparison fn l r<span class="op">))</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>    | Cond <span class="op">(</span>pred, t, f<span class="op">)</span> -&gt;</span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>        <span class="kw">if</span> <span class="op">(</span>eval pred |&gt; exprAsInt<span class="op">)</span> &lt;&gt; <span class="dv">0</span> <span class="kw">then</span> eval t <span class="kw">else</span> eval f</span>
+<span id="cb4-27"><a href="#cb4-27" aria-hidden="true" tabindex="-1"></a>    | Abs _ -&gt; expr</span>
+<span id="cb4-28"><a href="#cb4-28" aria-hidden="true" tabindex="-1"></a>    | App <span class="op">(</span>expr, arg<span class="op">)</span> -&gt;</span>
+<span id="cb4-29"><a href="#cb4-29" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> lambdaVar, lambdaBody = eval expr |&gt; exprAsAbs</span>
+<span id="cb4-30"><a href="#cb4-30" aria-hidden="true" tabindex="-1"></a>        subst lambdaVar arg lambdaBody |&gt; eval</span>
+<span id="cb4-31"><a href="#cb4-31" aria-hidden="true" tabindex="-1"></a>    | Var _ -&gt; expr</span></code></pre></div>
+<p>Case by case:</p>
+<ul>
+<li><strong>Literals</strong> cannot be reduced any further, so they are returned as they are.</li>
+<li><strong>Built-ins</strong> evaluate both operands, check that both came out as integer literals, and compute.
+There is no boolean type: a comparison returns <code>1</code> for true and <code>0</code> for false.</li>
+<li><strong>Conditionals</strong> evaluate the predicate and then only the branch that was chosen. Zero is false,
+anything else is true.</li>
+<li><strong>Abstractions</strong> are returned as they are. The alternative is to reduce the body first and return
+a simplified lambda. The two choices give different evaluation strategies; leaving the lambda
+alone is the simpler one.</li>
+<li><strong>Variables</strong> that reach <code>eval</code> are free: no lambda binds them, so they have no value. We could
+raise an error here. For now the variable is returned unchanged.</li>
+<li><strong>Application</strong> is where the work happens.</li>
+</ul>
+<p>By default F# only warns when a <code>match</code> does not cover every case. I turned warning <code>FS0025</code> into
+an error with a compiler flag, so that a forgotten case does not compile.</p>
+<h2 id="application-is-substitution">Application is substitution</h2>
+<p>To apply <code>λx. x + 1</code> to <code>42</code>, take the body <code>x + 1</code> and replace every <em>free</em> occurrence of <code>x</code> in
+it with <code>42</code>. An occurrence is free in the body if no lambda inside the body binds it again. That
+gives <code>42 + 1</code>, which then has to be evaluated.</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> <span class="kw">rec</span> subst <span class="op">(</span>replaceWhat: VarName<span class="op">)</span> <span class="op">(</span>replaceFor: Expr<span class="op">)</span> <span class="op">(</span>expr: Expr<span class="op">)</span> : Expr =</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> substFn = subst replaceWhat replaceFor</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">match</span> expr <span class="kw">with</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    | Lit _ -&gt; expr</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    | Builtin <span class="op">(</span>Arithmetic <span class="op">(</span>fn, opA, opB<span class="op">))</span> -&gt; Builtin<span class="op">(</span>Arithmetic<span class="op">(</span>fn, substFn opA, substFn opB<span class="op">))</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    | Builtin <span class="op">(</span>Comparison <span class="op">(</span>fn, lhs, rhs<span class="op">))</span> -&gt; Builtin<span class="op">(</span>Comparison<span class="op">(</span>fn, substFn lhs, substFn rhs<span class="op">))</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    | Cond <span class="op">(</span>pred, t, f<span class="op">)</span> -&gt; Cond<span class="op">(</span>substFn pred, substFn t, substFn f<span class="op">)</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>    | App <span class="op">(</span>expr, arg<span class="op">)</span> -&gt; App<span class="op">(</span>substFn expr, substFn arg<span class="op">)</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    | Var boundName -&gt; <span class="kw">if</span> boundName = replaceWhat <span class="kw">then</span> replaceFor <span class="kw">else</span> expr</span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    | Abs <span class="op">(</span>boundName, body<span class="op">)</span> -&gt;</span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        <span class="kw">if</span> boundName = replaceWhat <span class="kw">then</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>            expr</span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>        <span class="kw">else</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>            Abs<span class="op">(</span>boundName, substFn body<span class="op">)</span></span></code></pre></div>
+<p>Most cases are mechanical: substitute in every sub-expression and rebuild the node. Two cases
+matter. A variable with the name we are looking for is replaced. A lambda that binds the <em>same</em>
+name is left alone, because every occurrence of that name inside it belongs to the inner lambda,
+not to the one being applied.</p>
+<p>My first version of the application case did the substitution and returned its result. Running
+<code>(λx. x + 1) 42</code> printed an unevaluated <code>42 + 1</code>. The debugger showed that substitution was
+correct; what was missing was the second step. The result of a substitution is a new expression,
+and it has to be evaluated too:</p>
+<figure class="fig" id="fang-reduce">
+<div class="fig-body">
+<div class="fang-trace fig-mono">
+<div class="step">
+<span>(λx. <b>x</b> + 1) 42</span><small>An application. Evaluate the function part: it is already a lambda.</small>
+</div>
+<div class="step">
+<span><b>42</b> + 1</span><small>Substitute <code>42</code> for the free <code>x</code> in the body. The first version stopped here.</small>
+</div>
+<div class="step">
+<span>43</span><small>Evaluate the result of the substitution. Both operands are literals, so add them.</small>
+</div>
+</div>
+</div>
+<figcaption>
+One application takes two steps: rewrite the body, then evaluate what the rewrite produced.
+</figcaption>
+</figure>
+<p>A function of two arguments is a lambda that returns a lambda, applied twice. Subtraction as
+<code>λx. λy. x - y</code>:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> subFn =</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    Abs<span class="op">(</span>var = <span class="st">&quot;x&quot;</span>, body = Abs<span class="op">(</span>var = <span class="st">&quot;y&quot;</span>, body = Builtin<span class="op">(</span>Arithmetic<span class="op">(</span>Sub, Var <span class="st">&quot;x&quot;</span>, Var <span class="st">&quot;y&quot;</span><span class="op">))))</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> subApp <span class="op">(</span>x: <span class="dt">int</span><span class="op">)</span> <span class="op">(</span>y: <span class="dt">int</span><span class="op">)</span> = App<span class="op">(</span>App<span class="op">(</span>subFn, lit x<span class="op">)</span>, lit y<span class="op">)</span></span></code></pre></div>
+<p><code>eval (subApp 42 2)</code> gives <code>Lit (Int 40)</code>. Nested lambdas and nested applications work.</p>
+<h1 id="recursion-without-names">Recursion without names</h1>
+<p>The real test is the Fibonacci function. Its usual definition is recursive:</p>
+<pre><code>fib n = if n &lt; 2 then 1 else fib (n - 1) + fib (n - 2)</code></pre>
+<p>Fang has no way to bind a name to anything yet, let alone to bind it recursively. The λ-calculus
+has a workaround called a <em>fixed-point combinator</em>. The best known one is Y:</p>
+<pre><code>Y = λf. (λx. f (x x)) (λx. f (x x))</code></pre>
+<p>I cannot say I have internalised this definition; I copied it. Its useful property is that
+<code>Y g</code> reduces to <code>g (Y g)</code>. So if we write a function that takes “itself” as an extra first
+argument, <code>Y</code> supplies that argument:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>//<span class="co"> Y = \f. (\x. f (x x)) (\x. f (x x))</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> lazyFixpoint =</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> innerAbs =</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>        Abs<span class="op">(</span>var = <span class="st">&quot;x&quot;</span>, body = App<span class="op">(</span>expr = Var <span class="st">&quot;f&quot;</span>, arg = App<span class="op">(</span>expr = Var <span class="st">&quot;x&quot;</span>, arg = Var <span class="st">&quot;x&quot;</span><span class="op">)))</span></span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    Abs<span class="op">(</span>var = <span class="st">&quot;f&quot;</span>, body = App<span class="op">(</span>expr = innerAbs, arg = innerAbs<span class="op">))</span></span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>//<span class="co"> \f. \n. if n &lt; 2 then 1 else f (n - 1) + f (n - 2)</span></span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> fibStep =</span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> fibOf <span class="op">(</span>k: <span class="dt">int</span><span class="op">)</span> =</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>        App<span class="op">(</span>Var <span class="st">&quot;f&quot;</span>, Builtin<span class="op">(</span>Arithmetic<span class="op">(</span>Sub, Var <span class="st">&quot;n&quot;</span>, lit k<span class="op">)))</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>    Abs<span class="op">(</span></span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>        var = <span class="st">&quot;f&quot;</span>,</span>
+<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>        body =</span>
+<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>            Abs<span class="op">(</span></span>
+<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>                var = <span class="st">&quot;n&quot;</span>,</span>
+<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>                body =</span>
+<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>                    Cond<span class="op">(</span></span>
+<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>                        pred = Builtin<span class="op">(</span>Comparison<span class="op">(</span>Less, Var <span class="st">&quot;n&quot;</span>, lit <span class="dv">2</span><span class="op">))</span>,</span>
+<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>                        trueBranch = lit <span class="dv">1</span>,</span>
+<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>                        falseBranch = Builtin<span class="op">(</span>Arithmetic<span class="op">(</span>Add, fibOf <span class="dv">1</span>, fibOf <span class="dv">2</span><span class="op">))</span></span>
+<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a>                    <span class="op">)</span></span>
+<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>            <span class="op">)</span></span>
+<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">)</span></span>
+<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> fib <span class="op">(</span>n: <span class="dt">int</span><span class="op">)</span> = App<span class="op">(</span>App<span class="op">(</span>lazyFixpoint, fibStep<span class="op">)</span>, lit n<span class="op">)</span></span></code></pre></div>
+<p>Writing ASTs like this by hand is convoluted, and a front end would be nice to have. But it works:
+<code>fib 1</code>, <code>fib 2</code> and <code>fib 3</code> evaluate to 1, 2 and 3.</p>
+<h2 id="how-fast-is-it">How fast is it?</h2>
+<p>Not very. In the video, <code>fib 26</code> took 1.7 seconds and <code>fib 30</code> took 12 seconds. Every application
+rewrites a tree, and Fibonacci through a fixed-point combinator does a lot of applications. For a
+naive evaluator of about a hundred lines I think that is not too bad.</p>
+<h1 id="lazy-versus-eager-in-one-line">Lazy versus eager, in one line</h1>
+<p>Look at the application case again:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>    | App <span class="op">(</span>expr, arg<span class="op">)</span> -&gt;</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> lambdaVar, lambdaBody = eval expr |&gt; exprAsAbs</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>        subst lambdaVar arg lambdaBody |&gt; eval</span></code></pre></div>
+<p>The argument is substituted into the body <em>unevaluated</em>. It is evaluated later, and only if the
+body needs it. This strategy is known as <em>call by name</em>, a form of lazy evaluation.</p>
+<p>Evaluating the argument first is a one-line change:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>        subst lambdaVar <span class="op">(</span>eval arg<span class="op">)</span> lambdaBody |&gt; eval</span></code></pre></div>
+<p>Now the interpreter is <em>eager</em> (call by value), and <code>fib</code> no longer works: it dies with a stack
+overflow on the first call. The cause is the <code>x x</code> inside Y:</p>
+<figure class="fig" id="fang-fix">
+<div class="fig-body">
+<div class="fang-trace fig-mono">
+<div class="step">
+<span>(λx. f (x x)) (λx. f (x x))</span><small>The body of <code>Y</code>, after <code>f</code> has been supplied. Call the lambda <code>W</code>, so this is <code>W W</code>.</small>
+</div>
+<div class="step">
+<span><b>f (W W)</b></span><small><b>By name:</b> substitute and stop. The argument <code>W W</code> is left alone until <code>f</code> asks for it. At the bottom of the recursion, when <code>n &lt; 2</code>, it never does, and the unrolling stops.</small>
+</div>
+<div class="step">
+<span><s>f (f (f (f (… W W …))))</s></span><small><s>By value:</s> the argument <code>W W</code> must be evaluated before <code>f</code> is called. It reduces to <code>f (W W)</code>, whose argument must be evaluated first, and so on without end.</small>
+</div>
+</div>
+</div>
+<figcaption>
+The same term under the two strategies. Call by value keeps evaluating the self-application and never reaches <code>f</code>.
+</figcaption>
+</figure>
+<p>An eager language needs a different combinator, sometimes called Z. It hides the self-application
+behind one more lambda, so that evaluating the argument stops at that lambda:</p>
+<pre><code>Z = λf. (λx. f (λv. x x v)) (λx. f (λv. x x v))</code></pre>
+<div class="sourceCode" id="cb13"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> eagerFixpoint =</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> indirection =</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>        Abs<span class="op">(</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>            var = <span class="st">&quot;v&quot;</span>,</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>            body = App<span class="op">(</span>expr = App<span class="op">(</span>expr = Var <span class="st">&quot;x&quot;</span>, arg = Var <span class="st">&quot;x&quot;</span><span class="op">)</span>, arg = Var <span class="st">&quot;v&quot;</span><span class="op">)</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">)</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> innerAbs =</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        Abs<span class="op">(</span>var = <span class="st">&quot;x&quot;</span>, body = App<span class="op">(</span>expr = Var <span class="st">&quot;f&quot;</span>, arg = indirection<span class="op">))</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    Abs<span class="op">(</span>var = <span class="st">&quot;f&quot;</span>, body = App<span class="op">(</span>expr = innerAbs, arg = innerAbs<span class="op">))</span></span></code></pre></div>
+<p>With <code>eagerFixpoint</code> in place of <code>lazyFixpoint</code>, the eager interpreter computes Fibonacci numbers
+again. In my runs it was a bit slower than the lazy one.</p>
+<p>The point is how small the difference is. Lazy or eager is decided by where one call to <code>eval</code>
+goes, and the fixed-point combinator has to match the choice.</p>
+<h1 id="where-this-leaves-us">Where this leaves us</h1>
+<p>The interpreter can define functions, apply them, do arithmetic, make decisions, and even recurse
+through a combinator. Its weakness is application: every call rewrites a syntax tree.
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">Part 2</a> removes the rewriting by introducing
+environments and closures, which makes the interpreter about ten times faster without making it
+much more complicated. It also adds <code>let</code> bindings, so that recursive functions no longer need a
+combinator.</p>
+<p>The source code of Fang is <a href="https://github.com/artempyanykh/Fang">on GitHub</a>. The repository has
+moved on since this part: it now has a parser, and the substitution interpreter survives only in
+the history.</p>
+<h1 id="the-video">The video</h1>
+<div class="video-container">
+<iframe class="video" src="https://www.youtube.com/embed/qRHJ4qcFbNE" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
+</iframe>
+</div>
+<style>
+.fang-plan { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1.3fr); gap: 1.2rem; align-items: center; }
+.fang-plan .backends { display: grid; gap: 0.8rem; }
+.fang-plan .arrow { color: var(--muted); font-size: 2rem; }
+.fang-plan .stage { border: 0.1rem solid var(--ink); padding: 0.8rem 1rem; background: #fff; }
+.fang-plan .stage b, .fang-plan .stage small, .fang-plan .stage em { display: block; }
+.fang-plan .stage em { margin-top: 0.4rem; font-size: 1.3rem; color: var(--hl); font-style: normal; font-weight: 600; }
+.fang-plan .stage.is-skipped { border-style: dashed; border-color: #999; color: var(--muted); }
+.fang-plan .stage.is-skipped em { color: var(--muted); font-weight: 400; }
+@media (max-width: 640px) {
+  .fang-plan { grid-template-columns: minmax(0, 1fr); }
+  .fang-plan .arrow { transform: rotate(90deg); justify-self: center; }
+}
+</style>
+  </section>
+
+  <div class="endmark" aria-hidden="true">■</div>
+</article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="../posts/2021-04-12-du-it-in-rust.html">du it in Rust: async, tokio, streams, and surprises about perf</a>
+    
+  </div>
+  <div class="post-nav-newer">
+    
+    <span class="post-nav-label">Newer &rarr;</span>
+    <a href="../posts/2022-01-10-fang-2-environments-closures.html">Writing a compiler in F#, part 2: environments, closures, let-bindings</a>
+    
+  </div>
+</nav>
+
+  </main>
+
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="../atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
+    </nav>
+  </footer>
+
+  <script src="../scripts/site.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
+
+</body>
+
+</html>

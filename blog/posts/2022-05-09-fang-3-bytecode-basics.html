@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Writing a compiler in F#, part 3: bytecode basics &middot; Lab notes</title>
+  <meta name="author" content="Artem Pianykh">
+  <meta name="description" content="Lab notes: Artem Pianykh on compilers, systems programming, and other things.">
+  <meta property="og:site_name" content="Lab notes">
+  <meta property="og:title" content="Writing a compiler in F#, part 3: bytecode basics">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://pianykh.com/blog/posts/2022-05-09-fang-3-bytecode-basics.html">
+  <link rel="canonical" href="https://pianykh.com/blog/posts/2022-05-09-fang-3-bytecode-basics.html">
+  <link rel="alternate" type="application/atom+xml" title="Lab notes" href="../atom.xml">
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Source+Sans+Pro:400,400italic,600,600italic,700,700italic%7CDroid+Serif:400,400italic,700,700italic%7CSource+Code+Pro:400,600&amp;subset=latin,latin-ext&amp;display=swap">
+  <link rel="stylesheet" href="../css/default.css">
+  <link rel="stylesheet" href="../css/syntax.css">
+  
+</head>
+
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="masthead" id="top">
+    <div class="wordmark">
+      <span class="wordmark-link">
+        <svg class="logo" data-name="Lab notes - logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 726 726" data-href="/" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <a xlink:href="/">
+    <rect id="link-fill" stroke="none" width="726" height="726" rx="47.41" ry="47.41"></rect>
+  </a>
+
+  <title>Writing a compiler in F#, part 3: bytecode basics</title>
+
+  <rect id="bg" width="726" height="726" rx="47.41" ry="47.41"></rect>
+
+  <g>
+    <path id="letter" d="M1533.7,1732.64c-9.79-25.5-19.58-51-28.48-81.14h-4.45c-6.23,24.73-17.8,53.32-27.59,78.82l-88.1,216.38h-81.87L1459,1600.49c3.56-8.5,5.34-13.91,5.34-17.77,0-4.64-1.78-11.59-6.23-20.87-27.59-65.68-59.62-117.46-112.12-117.46a105.24,105.24,0,0,0-15.13.77l7.12-52.55c7.12-2.32,19.58-3.09,30.26-3.09,84.54,0,124.58,70.32,170.85,177l164.62,380.2h-82.76Z" transform="translate(-1144 -1314)"></path>
+  </g>
+</svg>
+
+        <a href="../"><span class="wordmark-text">ab notes</span></a>
+      </span>
+    </div>
+
+    <nav class="site-nav" aria-label="Site">
+      <a href="../archive.html">Archive</a>
+      <a href="../talks.html">Talks</a>
+      <a href="../about.html">About</a>
+      <a href="../atom.xml">Feed</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <article class="post">
+  <header class="post-head">
+    <div class="kicker"><a href="../topics/compilers.html">compilers</a> <span class="sep">&middot;</span> <a href="../topics/fsharp.html">fsharp</a></div>
+    <h1 class="headline">Writing a compiler in F#, part 3: bytecode basics</h1>
+    <div class="dateline">
+      <time datetime="2022-05-09">May  9, 2022</time>
+      <span class="sep">&middot;</span> 8 min read
+    </div>
+  </header>
+
+  <section class="post-body">
+    <p><em>This is the written companion to <a href="#the-video">part 3 of the video series</a> in which I build a
+compiler backend for Fang, a small functional language, in F#.</em></p>
+<p>The first two parts interpreted a program by walking its syntax tree. From here on we <em>compile</em>
+it: the tree is turned into a flat sequence of instructions, and a small virtual machine executes
+them. This part lays the groundwork. By the end, the compiler and the VM can handle arithmetic,
+which is not much, but all the moving parts are in place.</p>
+<script src="../scripts/fang-vm.js" defer></script>
+<!--more-->
+<div class="fang-series">
+<p><strong>Writing a compiler in F#</strong>, a companion to the <a href="../posts/2022-09-12-writing-compiler-series.html">video series</a>:</p>
+<ol>
+<li>
+<a href="../posts/2021-12-28-fang-1-term-reduction.html">Term reduction by substitution</a>
+</li>
+<li>
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">Environments, closures, let-bindings</a>
+</li>
+<li class="is-here">
+Bytecode basics
+</li>
+<li>
+<a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">Bytecode and let-bindings</a>
+</li>
+<li>
+<a href="../posts/2022-09-12-fang-5-bytecode-finale.html">Bytecode finale</a>
+</li>
+</ol>
+</div>
+<p>The video was recorded on 20 February 2022 and published in May. It opens with a few words about
+why it took that long.</p>
+<h1 id="compilation-native-and-bytecode">Compilation: native and bytecode</h1>
+<p>Say we have a program in source form, such as <code>let x = 7 in x + 42</code>. To compile it is to
+transform it into another form, which is usually a sequence of instructions.</p>
+<p>When those instructions can be understood and executed by a real computer, we have <em>native</em>
+compilation and a native executable. Alternatively, the instructions can target an imaginary
+machine, a <em>virtual machine</em> (VM). That indirection is what lets a program be compiled once and
+run everywhere a VM exists, which is the promise that Java, C# and many other languages make.
+Compiling to instructions for a virtual machine is called <em>bytecode</em> compilation.</p>
+<p>Fang’s virtual machine is <em>stack-based</em>. It has:</p>
+<ul>
+<li>a <strong>stack</strong>, where all intermediate values go, and on which the instructions operate;</li>
+<li>a <strong>code pointer</strong>, which points at the next instruction to execute.</li>
+</ul>
+<p>Suppose there is an instruction <code>IntConst n</code> that pushes the integer <code>n</code> onto the stack, and an
+instruction <code>Add</code> that has no arguments of its own: it pops two values off the stack, adds them,
+and pushes the result back. Then <code>IntConst 5</code>, <code>IntConst 7</code>, <code>Add</code> leaves a stack with a single
+<code>12</code> on it.</p>
+<p>If Fang had only arithmetic, this would not be very interesting. But Fang has lambdas and
+closures, and working out how to compile and execute those is where the fun is. That comes in
+<a href="../posts/2022-09-12-fang-5-bytecode-finale.html">part 5</a>. Bytecode needs more setup than a
+tree-walking interpreter did, so the work is split across three parts.</p>
+<h1 id="instructions-and-bytecode">Instructions and bytecode</h1>
+<p>We start with the type of instructions. Its first inhabitant is <code>Halt</code>, which makes the virtual
+machine stop. Bytecode is a sequence of instructions, so for now it is an array of them:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">[&lt;</span>RequireQualifiedAccess<span class="op">&gt;]</span></span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> Instr =</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    | Halt</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    | IntConst <span class="kw">of</span> <span class="dt">int</span></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    | IntBinaryOp <span class="kw">of</span> IntBinaryOp</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    | IntUnaryOp <span class="kw">of</span> IntUnaryOp</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> Bytecode = array&lt;Instr&gt;</span></code></pre></div>
+<p>None of these types is final. They change as more of the compiler gets written.</p>
+<p>As a side note, I really like the <code>RequireQualifiedAccess</code> attribute. Haskell has qualified
+imports, where the <em>user</em> of a module decides to refer to its names with a prefix. Here the
+control is inverted: the <em>author</em> of a type decides that its cases must always be written with
+the type’s name in front, as in <code>Instr.Halt</code>. I find myself using it often.</p>
+<p>Arithmetic and comparison are both families of binary operators on integers. They could be kept
+apart, but one type for all of them is simpler:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="op">[&lt;</span>RequireQualifiedAccess<span class="op">&gt;]</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> IntBinaryOp =</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    | Add</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    | Sub</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    | Mul</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    | Div</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    | Less</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    | Equal</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    | Greater</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="op">[&lt;</span>RequireQualifiedAccess<span class="op">&gt;]</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> IntUnaryOp = | Neg</span></code></pre></div>
+<p>Two small functions, <code>IntBinaryOp.fromArithmeticFn</code> and <code>IntBinaryOp.fromComparisonFn</code>, translate
+the AST’s <code>ArithmeticFn</code> and <code>ComparisonFn</code> into this type.</p>
+<h1 id="generating-bytecode">Generating bytecode</h1>
+<p>Code generation is a function from an expression to bytecode. Instructions are produced
+gradually while walking the tree, so a helper class collects them. When every node has been
+processed, <code>Build</code> returns the finished bytecode:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> BytecodeBuilder<span class="op">()</span> =</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> bytecodeBuffer: ResizeArray&lt;Instr&gt; = ResizeArray<span class="op">()</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.EmitInstr<span class="op">(</span>instr: Instr<span class="op">)</span> = bytecodeBuffer.Add<span class="op">(</span>instr<span class="op">)</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.Generate<span class="op">(</span>expr: Expr<span class="op">)</span> =</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        <span class="kw">match</span> expr <span class="kw">with</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        | Lit <span class="op">(</span>BType<span class="kw">.</span>Int i<span class="op">)</span> -&gt; this.EmitInstr<span class="op">(</span>Instr<span class="kw">.</span>IntConst i<span class="op">)</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>        | Lit BType<span class="kw">.</span>Unit -&gt; this.EmitInstr<span class="op">(</span>Instr<span class="kw">.</span>IntConst <span class="dv">0</span><span class="op">)</span></span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>        | Builtin <span class="op">(</span>BuiltinFn<span class="kw">.</span>Arithmetic <span class="op">(</span>fn, opA, opB<span class="op">))</span> -&gt;</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>opA<span class="op">)</span> //<span class="co"> stack: valueA</span></span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>opB<span class="op">)</span> //<span class="co"> stack: valueA valueB</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> opType = IntBinaryOp<span class="kw">.</span>fromArithmeticFn fn</span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>Instr<span class="kw">.</span>IntBinaryOp opType<span class="op">)</span></span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>        | Builtin <span class="op">(</span>BuiltinFn<span class="kw">.</span>Comparison <span class="op">(</span>fn, lhs, rhs<span class="op">))</span> -&gt;</span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>lhs<span class="op">)</span> //<span class="co"> stack: valueL</span></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>rhs<span class="op">)</span> //<span class="co"> stack: valueL valueR</span></span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> opType = IntBinaryOp<span class="kw">.</span>fromComparisonFn fn</span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>            this.EmitInstr<span class="op">(</span>Instr<span class="kw">.</span>IntBinaryOp opType<span class="op">)</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>        | Builtin <span class="op">(</span>BuiltinFn<span class="kw">.</span>UnaryArithmetic <span class="op">(</span>fn, expr<span class="op">))</span> -&gt;</span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>            this.Generate<span class="op">(</span>expr<span class="op">)</span></span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>            <span class="kw">match</span> fn <span class="kw">with</span></span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>            | Neg -&gt; this.EmitInstr<span class="op">(</span>Instr<span class="kw">.</span>IntUnaryOp IntUnaryOp<span class="kw">.</span>Neg<span class="op">)</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a>        | other -&gt; failwith $<span class="st">&quot;Not supported yet: {other}&quot;</span></span>
+<span id="cb3-28"><a href="#cb3-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-29"><a href="#cb3-29" aria-hidden="true" tabindex="-1"></a>    <span class="kw">member</span> this.Build<span class="op">()</span> : Bytecode = bytecodeBuffer.ToArray<span class="op">()</span></span>
+<span id="cb3-30"><a href="#cb3-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-31"><a href="#cb3-31" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> genBytecode <span class="op">(</span>expr: Expr<span class="op">)</span> : Bytecode =</span>
+<span id="cb3-32"><a href="#cb3-32" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> bb = BytecodeBuilder<span class="op">()</span></span>
+<span id="cb3-33"><a href="#cb3-33" aria-hidden="true" tabindex="-1"></a>    bb.Generate<span class="op">(</span>expr<span class="op">)</span></span>
+<span id="cb3-34"><a href="#cb3-34" aria-hidden="true" tabindex="-1"></a>    bb.Build<span class="op">()</span></span></code></pre></div>
+<p>The expression type is recursive, and so is <code>Generate</code>.</p>
+<p><strong>Literals</strong> are the easiest case: emit one <code>IntConst</code>. By this point the language also has a
+unit literal. How to represent the unit value is debatable; I emit <code>IntConst 0</code>, because why not.
+It can be changed later, since we control both sides.</p>
+<p><strong>Binary operations</strong> already show the recursive nature of code generation. To generate code for
+<code>a + b</code>:</p>
+<ol type="1">
+<li>Generate the code for <code>a</code>. Whatever that code is, when it has run, the value of <code>a</code> is on top
+of the stack.</li>
+<li>Generate the code for <code>b</code>. When it has run, the value of <code>b</code> is on top and the value of <code>a</code> is
+right below it.</li>
+<li>Emit the instruction for the operation, which pops both and pushes the result.</li>
+</ol>
+<p>The generator never needs to know what <code>a</code> and <code>b</code> are. It relies on one invariant: the code for
+any expression leaves exactly one new value on the stack. Comparison works the same way, and a
+unary operation has one operand instead of two.</p>
+<h1 id="the-virtual-machine">The virtual machine</h1>
+<p>Virtual machines are inherently imperative things, so I think it is appropriate to make the VM an
+object. It takes the bytecode as a constructor argument and has two methods: <code>Execute</code> runs the
+bytecode, and <code>CurrentValue</code> returns the top of the stack, if there is one.</p>
+<p>What goes on the stack? This is not a simple question. Some virtual machines support only boxed
+values, some support both boxed and unboxed ones. Working with boxed values only is easier, so
+Fang’s VM has one <code>Value</code> type that wraps everything:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="ot">module</span> VM =</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="op">[&lt;</span>RequireQualifiedAccess<span class="op">&gt;]</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">type</span> Value =</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        | Int <span class="kw">of</span> <span class="dt">int</span></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        | Blackhole</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="ot">module</span> Value =</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> asInt v =</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>            <span class="kw">match</span> v <span class="kw">with</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>            | Value<span class="kw">.</span>Int i -&gt; i</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>            | other -&gt; failwith $<span class="st">&quot;Expected int value: {other}&quot;</span></span></code></pre></div>
+<p><code>asInt</code> is the same kind of helper the tree interpreter had: it fails when a value is not of the
+type we need. <code>Blackhole</code> is there for the same reason as in
+<a href="../posts/2022-01-10-fang-2-environments-closures.html">part 2</a>, and will be needed later for
+recursive bindings.</p>
+<p>The heart of the VM is its run loop. While there are instructions left, take the one under the
+code pointer, advance the pointer, and do what the instruction says:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>    <span class="kw">type</span> VM<span class="op">(</span>bc: Bytecode<span class="op">)</span> =</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> stack: Stack&lt;Value&gt; = Stack<span class="op">()</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>        <span class="kw">let</span> <span class="kw">mutable</span> codePointer: <span class="dt">int</span> = <span class="dv">0</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        <span class="kw">member</span> this.Execute<span class="op">()</span> =</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>            <span class="kw">let</span> <span class="kw">mutable</span> shouldHalt = <span class="kw">false</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>            <span class="kw">while</span> <span class="op">(</span>codePointer &lt; bc.Length &amp;&amp; <span class="kw">not</span> shouldHalt<span class="op">)</span> <span class="kw">do</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>                <span class="kw">let</span> instr = bc.<span class="op">[</span>codePointer<span class="op">]</span></span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>                codePointer &lt;- codePointer + <span class="dv">1</span></span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>                <span class="kw">match</span> instr <span class="kw">with</span></span>
+<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>Halt -&gt; shouldHalt &lt;- <span class="kw">true</span></span>
+<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>IntConst i -&gt; stack.Push<span class="op">(</span>Value<span class="kw">.</span>Int i<span class="op">)</span></span>
+<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>IntBinaryOp op -&gt;</span>
+<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> arg2 = stack.Pop<span class="op">()</span> |&gt; Value<span class="kw">.</span>asInt</span>
+<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> arg1 = stack.Pop<span class="op">()</span> |&gt; Value<span class="kw">.</span>asInt</span>
+<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> result =</span>
+<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>                        <span class="kw">match</span> op <span class="kw">with</span></span>
+<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Add -&gt; arg1 + arg2</span>
+<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Sub -&gt; arg1 - arg2</span>
+<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Mul -&gt; arg1 * arg2</span>
+<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Div -&gt; arg1 / arg2</span>
+<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Less -&gt; <span class="kw">if</span> arg1 &lt; arg2 <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Equal -&gt; <span class="kw">if</span> arg1 = arg2 <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>                        | IntBinaryOp<span class="kw">.</span>Greater -&gt; <span class="kw">if</span> arg1 &gt; arg2 <span class="kw">then</span> <span class="dv">1</span> <span class="kw">else</span> <span class="dv">0</span></span>
+<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>                    stack.Push<span class="op">(</span>Value<span class="kw">.</span>Int result<span class="op">)</span></span>
+<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>                | Instr<span class="kw">.</span>IntUnaryOp IntUnaryOp<span class="kw">.</span>Neg -&gt;</span>
+<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a>                    <span class="kw">let</span> arg = stack.Pop<span class="op">()</span> |&gt; Value<span class="kw">.</span>asInt</span>
+<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>                    stack.Push<span class="op">(</span>Value<span class="kw">.</span>Int<span class="op">(</span>-arg<span class="op">))</span></span>
+<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a>        <span class="kw">member</span> this.CurrentValue<span class="op">()</span> : Option&lt;Value&gt; =</span>
+<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a>            <span class="kw">if</span> stack.Count = <span class="dv">0</span> <span class="kw">then</span></span>
+<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>                None</span>
+<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a>            <span class="kw">else</span></span>
+<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a>                Some<span class="op">(</span>stack.Peek<span class="op">())</span></span></code></pre></div>
+<p>For <code>Halt</code> there were two options: move the code pointer past the end so that the loop exits on
+its own, or set a flag. I went with the flag.</p>
+<p>Note the order in the binary operation. The generator emitted the code for the first operand
+first, so the <em>second</em> operand is on top of the stack and is popped first. For addition the order
+does not matter, but for subtraction and for comparison it does.</p>
+<p>Putting the two halves together gives an <code>eval</code> for the bytecode back end:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode fsharp"><code class="sourceCode fsharp"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">let</span> eval <span class="op">(</span>expr: Expr<span class="op">)</span> : VM<span class="kw">.</span>Value =</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> bc = genBytecode expr</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> vm = VM<span class="kw">.</span>VM<span class="op">(</span>bc<span class="op">)</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    vm.Execute<span class="op">()</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    vm.CurrentValue<span class="op">()</span> |&gt; Option<span class="kw">.</span>get</span></code></pre></div>
+<p>Getting a value out of an option with <code>Option.get</code> is frowned upon. These are toy examples, so
+let’s go wild.</p>
+<h1 id="running-it">Running it</h1>
+<p>The first example program is plain arithmetic, <code>2 + 3 * 4</code>. The tree interpreter and the
+bytecode interpreter both produce 14.</p>
+<p>In the video I put a breakpoint in the VM and stepped through the bytecode in the debugger to get
+a better feel for it. Here you can do the same in the page. The compiler generates five
+instructions: three constants, a multiplication that applies to <code>3</code> and <code>4</code>, and an addition that
+applies to <code>2</code> and the product.</p>
+<figure class="fig fang-vm" data-program="{&quot;src&quot;:&quot;2 + 3 * 4&quot;,&quot;instr&quot;:[[&quot;IntConst&quot;,2],[&quot;IntConst&quot;,3],[&quot;IntConst&quot;,4],[&quot;IntBinaryOp&quot;,&quot;Mul&quot;],[&quot;IntBinaryOp&quot;,&quot;Add&quot;]],&quot;offsets&quot;:[],&quot;labels&quot;:[],&quot;pool&quot;:[]}">
+<div class="fig-body">
+<pre class="fang-listing fig-mono">   0  IntConst    2
+   1  IntConst    3
+   2  IntConst    4
+   3  IntBinaryOp Mul
+   4  IntBinaryOp Add</pre>
+</div>
+<figcaption>
+The bytecode for <code>2 + 3 * 4</code>. Press Step to execute one instruction at a time. The multiplication comes before the addition because it is deeper in the syntax tree.
+</figcaption>
+</figure>
+<p>Notice that the instructions are in <em>postfix</em> order: operands first, operation last. Operator
+precedence, which was resolved when the tree was built, has turned into nothing more than the
+order of instructions.</p>
+<h1 id="where-this-leaves-us">Where this leaves us</h1>
+<p>We have the basic structure of a bytecode generator and a virtual machine. It is quite a bit more
+involved than the tree-walking interpreter, and so far it can only do what a calculator does. The
+extra performance is what makes the effort worth it.</p>
+<p>Next, in <a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">part 4</a>, we add variables and the
+environment. After that come function abstraction and application.</p>
+<p>The source code of Fang is <a href="https://github.com/artempyanykh/Fang">on GitHub</a>; the code generator
+and the VM live in <code>Core/Bytecode.fs</code>.</p>
+<h1 id="the-video">The video</h1>
+<div class="video-container">
+<iframe class="video" src="https://www.youtube.com/embed/ZID0IJiOJdE" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
+</iframe>
+</div>
+  </section>
+
+  <div class="endmark" aria-hidden="true">■</div>
+</article>
+
+<nav class="post-nav" aria-label="More posts">
+  <div class="post-nav-older">
+    
+    <span class="post-nav-label">&larr; Older</span>
+    <a href="../posts/2022-01-10-fang-2-environments-closures.html">Writing a compiler in F#, part 2: environments, closures, let-bindings</a>
+    
+  </div>
+  <div class="post-nav-newer">
+    
+    <span class="post-nav-label">Newer &rarr;</span>
+    <a href="../posts/2022-05-14-fang-4-bytecode-let-bindings.html">Writing a compiler in F#, part 4: bytecode and let-bindings</a>
+    
+  </div>
+</nav>
+
+  </main>
+
+  <footer class="colophon">
+    <nav class="colophon-nav" aria-label="Elsewhere">
+      <a href="https://github.com/artempyanykh">GitHub</a>
+      <a href="https://www.linkedin.com/in/artempyanykh/">LinkedIn</a>
+      <a href="https://twitter.com/artem_pyanykh">Twitter</a>
+      <a href="../atom.xml">Feed</a>
+      <a href="#top">Top&nbsp;&uarr;</a>
+    </nav>
+  </footer>
+
+  <script src="../scripts/site.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js?config=TeX-MML-AM_CHTML" async></script>
+
+</body>
+
+</html>

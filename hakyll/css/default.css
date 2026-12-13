@@ -824,6 +824,292 @@ h4:hover > .heading-anchor,
 }
 
 /* ////////////////////////////////// */
+/* Fang series: bytecode VM stepper, series box, small charts */
+/* ////////////////////////////////// */
+
+.fig .fang-listing {
+  margin: 0;
+  padding: 1.2rem 1.4rem;
+  background: var(--wash);
+  border: 0;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+.fang-src {
+  margin: 0 0 1.4rem !important;
+}
+
+.fang-src code {
+  font-size: 1.4rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+}
+
+.fang-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+}
+
+.fang-tape {
+  max-height: 42rem;
+  overflow-y: auto;
+  background: var(--wash);
+  padding: 0.8rem 0;
+  position: relative;
+}
+
+.fang-label {
+  padding: 0.5rem 1rem 0.1rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.fang-row {
+  display: grid;
+  grid-template-columns: 1.6rem 2.6rem 10.5rem minmax(0, 1fr);
+  padding: 0.15rem 1rem 0.15rem 0.6rem;
+  border-left: 0.3rem solid transparent;
+  white-space: nowrap;
+}
+
+.fang-row .fang-addr {
+  color: var(--muted);
+  text-align: right;
+  padding-right: 1rem;
+}
+
+.fang-row .fang-pc {
+  color: var(--hl);
+}
+
+.fang-row.is-pc {
+  background: #fff;
+  border-left-color: var(--hl);
+  font-weight: 600;
+}
+
+.fang-row.is-fault {
+  background: #fff;
+  border-left-color: var(--warn);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fang-row.is-last {
+  box-shadow: inset 0 -0.2rem 0 var(--hl);
+}
+
+.fang-note-instr {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.2rem;
+}
+
+.fang-row.is-fault .fang-pc {
+  color: var(--warn);
+}
+
+.fang-side {
+  display: grid;
+  gap: 1.2rem;
+}
+
+.fang-panel-title {
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-bottom: 0.1rem solid var(--rule);
+  padding-bottom: 0.3rem;
+  margin-bottom: 0.6rem;
+}
+
+.fang-panel-title small {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  font-size: 1.2rem;
+}
+
+.fang-panel-body {
+  min-height: 2.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.fang-cell {
+  border: 0.1rem solid var(--ink);
+  padding: 0.2rem 0.7rem;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.fang-cell.is-top {
+  border-color: var(--hl);
+  box-shadow: inset 0 -0.3rem 0 var(--hl);
+}
+
+.fang-bind {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+
+.fang-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.fang-note {
+  margin: 1.6rem 0 1.4rem !important;
+  min-height: 8.4rem;
+  padding-left: 1.2rem;
+  border-left: 0.3rem solid var(--hl);
+}
+
+.fang-note.is-error {
+  border-left-color: var(--warn);
+  color: var(--warn);
+}
+
+.fang-note.is-done {
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .fang-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fang-tape {
+    max-height: 26rem;
+  }
+}
+
+/* "Part N of the series" box at the top of each companion post */
+.fang-series {
+  margin: 0 0 2.4rem;
+  padding: 1.2rem 1.6rem;
+  background: #f3f1ec;
+  font-size: 1.5rem;
+  line-height: 1.5;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+
+.fang-series ol {
+  margin: 0.4rem 0 0;
+  padding-left: 2.2rem;
+}
+
+.fang-series li {
+  margin: 0;
+}
+
+.fang-series .is-here {
+  font-weight: 600;
+}
+
+/* Horizontal bar chart: one bar per row, value at the end of the bar */
+.fang-bars {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.fang-bars .row {
+  display: grid;
+  grid-template-columns: 19rem minmax(0, 1fr);
+  gap: 1.2rem;
+  align-items: center;
+}
+
+.fang-bars .name {
+  text-align: right;
+  line-height: 1.2;
+}
+
+.fang-bars .name small {
+  display: block;
+}
+
+.fang-bars .bar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.fang-bars .bar i {
+  display: block;
+  height: 1.6rem;
+  min-width: 0.2rem;
+  background: var(--ink);
+  border-radius: 0 0.4rem 0.4rem 0;
+}
+
+.fang-bars .row.is-hl .bar i {
+  background: var(--hl);
+}
+
+.fang-bars .bar em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .fang-bars .row {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+}
+
+/* Reduction / evaluation traces: one line per step */
+.fang-trace {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.fang-trace .step {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 1.6rem;
+  align-items: baseline;
+  padding: 0.5rem 0;
+  border-bottom: 0.1rem solid var(--rule);
+}
+
+.fang-trace .step:last-child {
+  border-bottom: 0;
+}
+
+.fang-trace .step b {
+  color: var(--hl);
+  font-weight: 600;
+}
+
+.fang-trace .step s {
+  text-decoration: none;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fang-trace .step small {
+  font-family: "Source Sans Pro", sans-serif;
+}
+
+@media (max-width: 640px) {
+  .fang-trace .step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+}
+
+/* ////////////////////////////////// */
 /* Colophon */
 /* ////////////////////////////////// */
 

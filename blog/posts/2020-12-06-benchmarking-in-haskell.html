@@ -61,13 +61,265 @@
     <h1 class="headline">Benchmarking in Haskell (with a guest appearance from Rust)</h1>
     <div class="dateline">
       <time datetime="2020-12-06">December  6, 2020</time>
-      
+      <span class="sep">&middot;</span> 9 min read
     </div>
   </header>
 
   <section class="post-body">
     <p>Last time we implemented 2 different solutions for a coding interview problem: one that uses Data.Map and another one with MArray and ST. This time we’ll benchmark those solution (and the one guest solution) and see how they compare to each other and to yet another solution written in Rust.</p>
 <!--more-->
+<p><em>This post is the written version of <a href="#the-video">the video</a> at the end.</em></p>
+<p>Six hundred nanoseconds: is it fast or is it slow? And when was the last time you guessed the
+performance of a piece of code and were right? Guessing rarely works out, which makes
+benchmarking an essential skill. In this post we set up a benchmark suite for a Haskell project
+with <code>cabal</code> and the Criterion library, and then try to make sense of the numbers.</p>
+<h1 id="the-plan">The plan</h1>
+<p>In the <a href="../posts/2020-11-23-coding-interview-in-haskell.html">previous post</a> we solved the
+<em>Minimum Swaps 2</em> problem twice: with immutable maps and recursion, and with mutable arrays in
+the <code>ST</code> monad. I claimed that the second one should be faster. Now we measure:</p>
+<ol type="1">
+<li>the map-based solution against the <code>ST</code>-based one;</li>
+<li>both against the same algorithm written in Rust;</li>
+<li>and a third Haskell solution. After the previous video was posted, Radu Grigore, who among
+other things proved that type checking in Java is undecidable, proposed
+<a href="https://gist.github.com/rgrig/a8f18a7060171d8d41597c85bee4a3eb">a solution</a> that uses
+neither immutable maps nor mutable arrays and <code>ST</code>.</li>
+</ol>
+<h1 id="setting-up-benchmarks-in-cabal">Setting up benchmarks in Cabal</h1>
+<p>The project is the one from the previous post, with one change: the two solutions moved from
+<code>Main</code> into their own module, <code>Swaps</code>, so that a benchmark can import them.</p>
+<p>Cabal has built-in support for benchmarks. A benchmark is one more stanza in the <code>.cabal</code> file,
+next to the executable. The executable and the benchmark need the same dependencies, so those go
+into a <code>common</code> stanza that both import:</p>
+<pre><code>cabal-version:       2.4
+name:                bench
+version:             0.1.0.0
+build-type:          Simple
+
+common shared
+  build-depends:       base &gt;=4.13 &amp;&amp; &lt;4.14,
+                       array,
+                       split,
+                       containers
+  default-language:    Haskell2010
+
+executable exe
+  import:              shared
+  main-is:             Main.hs
+  other-modules:       Swaps, SwapsGrig
+
+benchmark bench
+  import:       shared
+  type:       exitcode-stdio-1.0
+  main-is:    Bench.hs
+  other-modules:       Swaps, SwapsGrig
+  build-depends: criterion, random-shuffle</code></pre>
+<p>One thing tripped me up. With the <code>cabal-version</code> that <code>cabal init</code> had generated, the shared
+dependencies were not picked up and the build failed. Common stanzas need a newer format, and
+setting <code>cabal-version: 2.4</code> fixed it.</p>
+<p><code>Bench.hs</code> needs a <code>main</code> function. With that in place, <code>cabal bench</code> builds the benchmark and
+runs it. At this point it reports nothing, because no benchmarks are defined yet.</p>
+<h1 id="what-do-we-want-to-measure">What do we want to measure?</h1>
+<p>Before writing code, a short plan:</p>
+<ul>
+<li>There are two functions to benchmark, <code>minimumSwaps</code> and <code>minimumSwapsST</code>. Each gets its own
+group of benchmarks.</li>
+<li>Each function should run on inputs of different sizes: 10, 100 and 1000 elements.</li>
+<li>The input is a random shuffle of the numbers from 1 to <em>n</em>. Generating it must <strong>not</strong> be part
+of what is measured; it belongs to the setup. And since randomness is a side effect, the setup
+is an <code>IO</code> action.</li>
+</ul>
+<h1 id="the-criterion-api">The Criterion API</h1>
+<p><a href="https://hackage.haskell.org/package/criterion">Criterion</a> has an online tutorial with a sample
+<code>main</code> to start from. Four functions from the library cover the plan above:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Function</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>defaultMain</code></td>
+<td>Takes a list of benchmarks and runs them. This is the body of <code>main</code>.</td>
+</tr>
+<tr class="even">
+<td><code>bgroup</code></td>
+<td>Takes a name and a list of benchmarks, and makes one benchmark that groups them.</td>
+</tr>
+<tr class="odd">
+<td><code>bench</code></td>
+<td>Takes a name and a <code>Benchmarkable</code>, and makes a benchmark.</td>
+</tr>
+<tr class="even">
+<td><code>perRunEnv</code></td>
+<td>Takes an <code>IO</code> action that produces an environment, and a function that uses the environment. Makes a <code>Benchmarkable</code> in which only the function is timed, with a fresh environment for every run.</td>
+</tr>
+</tbody>
+</table>
+<p>The random inputs come from the
+<a href="https://hackage.haskell.org/package/random-shuffle-0.0.4"><code>random-shuffle</code></a> package, whose
+<code>shuffleM</code> is exactly what we need.</p>
+<h1 id="writing-the-benchmarks">Writing the benchmarks</h1>
+<div class="sourceCode" id="cb2"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Criterion</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Criterion.Main</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Swaps</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">System.Random.Shuffle</span> (shuffleM)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>mkInput n <span class="ot">=</span> shuffleM [<span class="dv">1</span> <span class="op">..</span> n]</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="ot">mkBenchmarkable ::</span> <span class="dt">Int</span> <span class="ot">-&gt;</span> ([<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">Int</span>) <span class="ot">-&gt;</span> <span class="dt">Benchmarkable</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>mkBenchmarkable n f <span class="ot">=</span> perRunEnv (mkInput n) <span class="op">$</span> \input <span class="ot">-&gt;</span> <span class="fu">return</span> (f input)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a><span class="ot">mkBenchmark ::</span> <span class="dt">Int</span> <span class="ot">-&gt;</span> ([<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">Int</span>) <span class="ot">-&gt;</span> <span class="dt">Benchmark</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>mkBenchmark n f <span class="ot">=</span> bench (<span class="fu">show</span> n) (mkBenchmarkable n f)</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>mkBenchGroup f groupName <span class="ot">=</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>  bgroup groupName <span class="op">$</span> <span class="fu">map</span> (<span class="fu">flip</span> mkBenchmark f) [<span class="dv">10</span>, <span class="dv">100</span>, <span class="dv">1000</span>]</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a><span class="ot">main ::</span> <span class="dt">IO</span> ()</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>main <span class="ot">=</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>  defaultMain [mkBenchGroup minimumSwaps <span class="st">&quot;Map&quot;</span>, mkBenchGroup minimumSwapsST <span class="st">&quot;ST&quot;</span>]</span></code></pre></div>
+<p>The code is built bottom-up, one small function per concept:</p>
+<ul>
+<li><code>mkInput n</code> produces a random shuffle of <code>[1 .. n]</code>. A quick check in the REPL shows a random
+list of length 10, as expected.</li>
+<li><code>mkBenchmarkable n f</code> is the thing to be timed: the function <code>f</code> applied to an input of size
+<code>n</code>. The input is created by <code>mkInput n</code> outside of the timed part.</li>
+<li><code>mkBenchmark n f</code> gives it a name. The size of the input is enough of a name.</li>
+<li><code>mkBenchGroup f groupName</code> makes the three benchmarks for one function, for sizes 10, 100 and
+1000, and puts them into a named group.</li>
+<li><code>main</code> runs one group per solution.</li>
+</ul>
+<h1 id="results-map-against-st">Results: Map against ST</h1>
+<p>For an input of 10 elements, the map-based solution takes about 2 microseconds. From there it
+scales more or less linearly with the size of the input.</p>
+<p>The <code>ST</code>-based solution is faster, as hoped: about 560 nanoseconds for 10 elements.</p>
+<p>Is that a lot? A rough calculation, and not a very scientific one, gives an idea. 560 nanoseconds
+for 10 elements is 56 nanoseconds per element, which is roughly 100 to 150 CPU cycles. For one
+step of a loop that reads and writes a few array cells, that seems a little excessive.</p>
+<p>To find out whether it really is excessive, we need something to compare with.</p>
+<h1 id="rust-is-it-faster">Rust: is it faster?</h1>
+<p>I wrote the same algorithm in Rust. I will not go into the details: it is very close to the
+Haskell version, with the same two mappings, from positions to elements and the other way round.
+The benchmark uses a Rust library that is, surprisingly, also called Criterion, and runs with
+<code>cargo bench</code>. (The Rust code is not in the repository for this post, so there is no listing
+here.)</p>
+<table>
+<thead>
+<tr class="header">
+<th>Input size</th>
+<th>Rust</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>10</td>
+<td>85 ns</td>
+</tr>
+<tr class="even">
+<td>100</td>
+<td>439 ns</td>
+</tr>
+<tr class="odd">
+<td>1000</td>
+<td>about 3 µs</td>
+</tr>
+</tbody>
+</table>
+<p>85 nanoseconds for 10 elements is about 8 nanoseconds per element, or roughly 15 cycles. That is
+much closer to what one would expect. It also means that the Haskell solution with mutable arrays
+and <code>ST</code>, the advanced one, is five to six times slower than Rust.</p>
+<h1 id="unboxing-will-it-help">Unboxing: will it help?</h1>
+<p>Maybe there is an optimisation to be had. The <code>ST</code> solution creates its arrays as <code>STArray</code>, and
+the documentation describes those as mutable, <em>boxed</em>, non-strict arrays. Boxed means that every
+cell holds a pointer to a value and not the integer itself.</p>
+<p>There is also <code>STUArray</code>, where the U stands for unboxed. Recall from the previous post that the
+array type is chosen in exactly one place, the two specialised helper functions. So the change is
+two type signatures:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ot">    newSTArray ::</span> (<span class="dt">Int</span>, <span class="dt">Int</span>) <span class="ot">-&gt;</span> [<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">ST</span> s (<span class="dt">STUArray</span> s <span class="dt">Int</span> <span class="dt">Int</span>) <span class="co">-- was STArray</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    newSTArray <span class="ot">=</span> newListArray</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="ot">    newSTArray_ ::</span> (<span class="dt">Int</span>, <span class="dt">Int</span>) <span class="ot">-&gt;</span> <span class="dt">ST</span> s (<span class="dt">STUArray</span> s <span class="dt">Int</span> <span class="dt">Int</span>) <span class="co">-- was STArray</span></span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    newSTArray_ <span class="ot">=</span> newArray_</span></code></pre></div>
+<p>Everything compiles, and the benchmark for 10 elements now reports 539 nanoseconds where it
+reported 564 before. That is not particularly faster.</p>
+<p>So we benchmarked two solutions and tried to optimise one of them, with little success. The
+Haskell solutions are reasonably fast, but not as fast as what we get in Rust.</p>
+<h1 id="the-guest-solution">The guest solution</h1>
+<p>Is there hope for Haskell to be as fast as Rust, or faster? There was one more candidate: the
+solution proposed by Radu Grigore.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">module</span> <span class="dt">SwapsGrig</span> <span class="kw">where</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Array.Unboxed</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="ot">imap ::</span> (<span class="dt">Int</span> <span class="ot">-&gt;</span> a <span class="ot">-&gt;</span> b) <span class="ot">-&gt;</span> [a] <span class="ot">-&gt;</span> [b]</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>imap <span class="ot">=</span> m <span class="dv">1</span></span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>  <span class="kw">where</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    m _ _ [] <span class="ot">=</span> []</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    m i f (x <span class="op">:</span> xs) <span class="ot">=</span> (f i x) <span class="op">:</span> m (i <span class="op">+</span> <span class="dv">1</span>) f xs</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="ot">swapsGrig ::</span> [<span class="dt">Int</span>] <span class="ot">-&gt;</span> <span class="dt">Int</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>swapsGrig xs <span class="ot">=</span> n <span class="op">-</span> cyclesCount</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>  <span class="kw">where</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    n <span class="ot">=</span> <span class="fu">length</span> xs</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    bindings <span class="ot">=</span> imap (\i x <span class="ot">-&gt;</span> (i, <span class="fu">lookup</span> i x)) xs</span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="fu">lookup</span> i x <span class="ot">=</span> <span class="kw">if</span> i <span class="op">&lt;=</span> x <span class="kw">then</span> x <span class="kw">else</span> <span class="fu">lookup</span> i (table <span class="op">!</span> x)</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    table <span class="ot">=</span> array (<span class="dv">1</span>, n)<span class="ot"> bindings ::</span> <span class="dt">Array</span> <span class="dt">Int</span> <span class="dt">Int</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    cyclesCount <span class="ot">=</span> <span class="fu">length</span> <span class="op">$</span> <span class="fu">filter</span> <span class="fu">id</span> <span class="op">$</span> imap (<span class="op">==</span>) <span class="op">$</span> elems table</span></code></pre></div>
+<p>It takes a different route from mine. It never performs any swaps. It computes the answer as the
+number of elements minus a count of cycles, and it gets that count from a single immutable array
+whose cells are defined in terms of other cells of the same array, which laziness makes possible.
+There is no mutation and no <code>ST</code> anywhere, and the whole solution is a dozen lines.</p>
+<p>I copied it into a new module, <code>SwapsGrig</code>, added the module to the <code>.cabal</code> file, and added one
+more group to the benchmark. The moment of truth: for 10 elements it takes about 1 microsecond.
+That is better than the map-based solution, and slower than the one with mutable arrays.</p>
+<p>To make sure I was not missing anything, I ran the <code>ST</code> group and the new group together as a
+sanity check. The result held: about 540 nanoseconds for <code>ST</code>, and about 900 nanoseconds for the
+solution based on immutable arrays.</p>
+<p>I expected something a bit different, to be honest. It was still very exciting to see how these
+solutions actually perform.</p>
+<h1 id="final-results">Final results</h1>
+<figure class="fig" id="hsbench-times">
+<div class="fig-body">
+<div class="fang-bars">
+<div class="row">
+<span class="name">Haskell, <code>IntMap</code> <small>recursion, immutable maps</small></span><span class="bar"><i style="width:82%"></i><em>about 2 µs</em></span>
+</div>
+<div class="row">
+<span class="name">Haskell, immutable array <small>guest solution by Radu Grigore</small></span><span class="bar"><i style="width:36.9%"></i><em>about 900 ns</em></span>
+</div>
+<div class="row">
+<span class="name">Haskell, <code>STArray</code> <small>mutable boxed arrays, ST</small></span><span class="bar"><i style="width:23.1%"></i><em>564 ns</em></span>
+</div>
+<div class="row">
+<span class="name">Haskell, <code>STUArray</code> <small>mutable unboxed arrays, ST</small></span><span class="bar"><i style="width:22.1%"></i><em>539 ns</em></span>
+</div>
+<div class="row is-hl">
+<span class="name">Rust <small>same algorithm, two arrays</small></span><span class="bar"><i style="width:3.5%"></i><em>85 ns</em></span>
+</div>
+</div>
+</div>
+<figcaption>
+Time to solve <em>Minimum Swaps 2</em> for a random input of 10 elements, as reported by Criterion in the video; shorter is better.
+</figcaption>
+</figure>
+<h1 id="conclusion">Conclusion</h1>
+<p>We saw how to set up a benchmark suite for a Cabal project, how to use Criterion to run
+micro-benchmarks, and how to make some sense of the numbers by turning them into time per element
+and cycles per element.</p>
+<p>The interesting result is that Haskell is plenty fast here, and still not as fast as Rust. I am
+not trying to say that Haskell is inferior to Rust, or anything like that. But the gap is there,
+and I did not find its cause. A good next step would be to look at the generated assembly and see
+why the Haskell solution is slower. It is also possible that somebody can simply spot a mistake,
+or suggest an optimisation that I missed. I do not have much experience optimising Haskell at
+this level, so suggestions are very welcome.</p>
+<h1 id="the-video">The video</h1>
 <div class="video-container">
 <iframe class="video" src="https://www.youtube.com/embed/LS6JWwPddro" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen>
 </iframe>
@@ -80,6 +332,12 @@
 <li><code>random-shuffle</code> documentation: <a href="https://hackage.haskell.org/package/random-shuffle-0.0.4">link to Hackage</a>.</li>
 <li>Guest solution by Radu Grigore: <a href="https://gist.github.com/rgrig/a8f18a7060171d8d41597c85bee4a3eb">link to GitHub Gist</a>.</li>
 </ul>
+<style>
+#hsbench-times .fang-bars .row { grid-template-columns: 24rem minmax(0, 1fr); }
+@media (max-width: 640px) {
+  #hsbench-times .fang-bars .row { grid-template-columns: 13rem minmax(0, 1fr); }
+}
+</style>
   </section>
 
   <div class="endmark" aria-hidden="true">■</div>
